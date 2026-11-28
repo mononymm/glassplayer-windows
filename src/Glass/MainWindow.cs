@@ -386,7 +386,7 @@ public sealed class MainWindow : Window, IShell
 
     MpvPlayer CreatePlayer()
     {
-        var p = new MpvPlayer(settings.MpvPath!);
+        var p = new MpvPlayer(settings.MpvPath!) { PlexDb = settings.PlexDbPath };
         p.Exited += () => Dispatcher.BeginInvoke(async () =>
         {
             SetFullscreen(false);

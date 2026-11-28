@@ -29,6 +29,10 @@ public sealed class MpvPlayer
 
     public MpvPlayer(string mpvPath) { this.mpvPath = mpvPath; }
 
+    /// <summary>The Plex database Glass found; handed to the mpv script so episode names, progress and
+    /// subtitle choices work even when glass.conf has no plex_db line.</summary>
+    public string? PlexDb { get; init; }
+
     /// <param name="ownerHwnd">The app window; mpv stays above it and minimizes with it.</param>
     /// <param name="rect">Player area in screen pixels.</param>
     public void Play(IntPtr ownerHwnd, (int x, int y, int w, int h) rect, IReadOnlyList<string> files, int start, bool fromStart = false)
@@ -63,6 +67,8 @@ public sealed class MpvPlayer
         psi.ArgumentList.Add($"--playlist-start={start}");
         if (fromStart) psi.ArgumentList.Add("--start=0");   // tells the Glass script not to resume
         psi.ArgumentList.Add($"--playlist={playlist}");
+        if (!string.IsNullOrEmpty(PlexDb) && File.Exists(PlexDb))
+            psi.ArgumentList.Add("--script-opts-append=glass-plex_db=" + PlexDb);
 
         proc = Process.Start(psi);
         if (proc == null) return;
