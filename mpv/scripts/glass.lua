@@ -42,6 +42,8 @@ local opts = {
     anime_folders = "Anime,Unsorted", -- a path containing any of these words uses the anime shaders
 }
 options.read_options(opts, "glass")
+-- the subtitle track Plex has for the current file is applied once; picking one in the menu wins
+local subpick = { path = nil, how = nil }
 
 -- ---------------------------------------------------------------- state
 local ov = mp.create_osd_overlay("ass-events")
@@ -909,11 +911,14 @@ local function render_menu(dt, cw, panel_top)
     local rows = {}
     if m.kind == "sub" then
         local off = not P.sid or P.sid == false or P.sid == "no"
-        rows[1] = { label = "Off", selected = off, action = function() mp.set_property("sid", "no") end }
+        rows[1] = { label = "Off", selected = off, action = function() subpick.how = "user"; mp.set_property("sid", "no") end }
     end
     for _, t in ipairs(tracks(m.kind)) do
         rows[#rows + 1] = { label = track_label(t), detail = t.codec, selected = t.selected,
-            action = function() mp.set_property_number(m.kind == "sub" and "sid" or "aid", t.id) end }
+            action = function()
+                if m.kind == "sub" then subpick.how = "user" end
+                mp.set_property_number(m.kind == "sub" and "sid" or "aid", t.id)
+            end }
     end
     local rh, head, w = 38 * S, 40 * S, 300 * S
     local bottom = (panel_top or (H - 130 * S)) - 12 * S
@@ -1242,6 +1247,110 @@ LEFT JOIN metadata_items sh ON sh.id = se.parent_id
 LEFT JOIN metadata_item_settings s ON s.guid = mi.guid AND s.account_id = %d
 WHERE mi.metadata_type IN (1, 4) AND mp.file IS NOT NULL;
 ]]
+-- Subtitles follow Plex: the track picked for this file in any Plex app (stored per account), and
+-- otherwise the account's subtitle setting (language + "always" / "with foreign audio" / manual).
+-- Read in separate queries so a Plex version without these tables can't break the library read.
+subpick.SUBS_SQL = [[
+SELECT mp.file, ps.selected_subtitle_stream_id, IFNULL(ss.[index], -1), IFNULL(ss.url, ''), IFNULL(ss.language, '')
+FROM media_part_settings ps
+JOIN media_parts mp ON mp.id = ps.media_part_id
+LEFT JOIN media_streams ss ON ss.id = ps.selected_subtitle_stream_id
+WHERE ps.account_id = %d AND ps.selected_subtitle_stream_id IS NOT NULL AND mp.file IS NOT NULL;
+]]
+subpick.ACCT_SQL = [[
+SELECT IFNULL(default_subtitle_language, ''), IFNULL(auto_select_subtitle, 0), IFNULL(default_audio_language, '')
+FROM accounts WHERE id = %d;
+]]
+subpick.LANG2 = { eng = "en", jpn = "ja", spa = "es", fre = "fr", fra = "fr", ger = "de", deu = "de", ita = "it",
+    por = "pt", rus = "ru", chi = "zh", zho = "zh", kor = "ko", ara = "ar", hin = "hi", dut = "nl", nld = "nl",
+    swe = "sv", nor = "no", dan = "da", fin = "fi", pol = "pl", tur = "tr", tha = "th", vie = "vi", ind = "id" }
+function subpick.lang2(l)
+    l = (l or ""):lower():gsub("[-_].*$", "")
+    return subpick.LANG2[l] or l
+end
+function subpick.file_name(p) return ((p or ""):gsub("\\", "/"):match("([^/]+)$") or ""):lower() end
+function subpick.apply()
+    if not cur_path or subpick.path ~= cur_path or subpick.how == "user" or subpick.how == "plex" then return end
+    local tracks = mp.get_property_native("track-list") or {}
+    local sel = plex.subsel and plex.subsel[plex_norm(cur_path)]
+    if sel then
+        if sel.id == 0 then
+            subpick.how = "plex"
+            mp.set_property("sid", "no")
+            return
+        end
+        local want = sel.url ~= "" and subpick.file_name((sel.url:gsub("^file://", ""):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)))
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" then
+                local hit
+                if want and want ~= "" then hit = t.external and subpick.file_name(t["external-filename"]) == want
+                else hit = not t.external and t["ff-index"] == sel.index end
+                if hit then
+                    subpick.how = "plex"
+                    if not t.selected then mp.set_property_number("sid", t.id) end
+                    return
+                end
+            end
+        end
+        -- a subtitle Plex downloaded into its own folder isn't loaded here: fall through to the setting
+    end
+    local a = plex.acct
+    if not a or subpick.how == "auto" then return end
+    subpick.how = "auto"
+    local mode, want = a.mode, subpick.lang2(a.sub)
+    if mode == 0 then return end -- manual: whatever the file says
+    local audio
+    for _, t in ipairs(tracks) do if t.type == "audio" and t.selected then audio = subpick.lang2(t.lang) end end
+    if mode == 1 and audio and audio ~= "" and audio == subpick.lang2(a.audio ~= "" and a.audio or want) then return end
+    if want == "" then want = subpick.lang2(a.audio) end
+    local best, best_score
+    for _, t in ipairs(tracks) do
+        if t.type == "sub" and (want == "" or subpick.lang2(t.lang) == want) then
+            local score = (t.forced and -10 or 0) + (t.default and 2 or 0)
+            if not best or score > best_score then best, best_score = t, score end
+        end
+    end
+    if best and not best.selected then mp.set_property_number("sid", best.id) end
+end
+function subpick.read(dbspec, live)
+    local acct = tonumber(opts.plex_account) or 1
+    local function run(sql, done)
+        local args = { opts.plex_sqlite, "-separator", "\31", "-newline", "\30" }
+        if live then args[#args + 1] = "-readonly" end
+        args[#args + 1] = dbspec
+        args[#args + 1] = string.format(sql, acct)
+        mp.command_native_async({ name = "subprocess", playback_only = false, capture_stdout = true, capture_stderr = true,
+            args = args }, function(ok, res)
+            if not ok or not res or res.status ~= 0 then
+                require("mp.msg").verbose("glass: Plex subtitle choices unavailable: " .. tostring(res and res.stderr or ""))
+                return done(nil)
+            end
+            local rows = {}
+            for row in (res.stdout or ""):gmatch("[^\30]+") do
+                local c = {}
+                for field in (row .. "\31"):gmatch("([^\31]*)\31") do c[#c + 1] = field end
+                rows[#rows + 1] = c
+            end
+            done(rows)
+        end)
+    end
+    run(subpick.SUBS_SQL, function(rows)
+        if rows then
+            local sel = {}
+            for _, c in ipairs(rows) do
+                if #c >= 5 and c[1] ~= "" then
+                    sel[plex_norm(c[1])] = { id = tonumber(c[2]) or 0, index = tonumber(c[3]) or -1, url = c[4], lang = c[5] }
+                end
+            end
+            plex.subsel = sel
+        end
+        run(subpick.ACCT_SQL, function(arows)
+            local c = arows and arows[1]
+            if c and #c >= 3 then plex.acct = { sub = c[1], mode = tonumber(c[2]) or 0, audio = c[3] } end
+            subpick.apply()
+        end)
+    end)
+end
 local plex_reload -- forward
 local function plex_signature()
     if opts.plex_db == "" then return nil end
@@ -1314,6 +1423,7 @@ plex_reload = function(force)
         table.sort(recent, function(p1, p2) return p1.t > p2.t end)
         while #recent > 300 do table.remove(recent) end
         plex.items, plex.recent, plex.sig, plex.ok, plex.err = items, recent, sig, true, nil
+        subpick.read(dbspec, live)
         -- Plex's data often arrives just after a file starts; if Plex has a newer resume point than
         -- mpv had when the file opened, jump there now (only early in the file, and only once)
         local lr = plex.load_resume
@@ -1388,11 +1498,6 @@ local function pos_get(path)
         return { pos = px.pos, dur = (px.dur > 0 and px.dur) or (mine and mine.dur), done = px.done, t = px.t, from_plex = true }
     end
     return mine
-end
-local function _old_pos_get(path)
-    local p = positions[path]
-    if p then return p end
-    for _, h in ipairs(history) do if h.path == path then return h end end
 end
 local function load_lib_state()
     local fh = io.open(lib_state_path, "r")
@@ -2860,6 +2965,8 @@ mp.register_event("file-loaded", function()
     -- library screen. Read the saved position before this load refreshes the record below.
     -- remember what mpv knew at open time, so a late Plex answer can still win if it's newer
     local before = positions[cur_path]
+    subpick.path, subpick.how = cur_path, nil
+    subpick.apply()
     -- (skipped when started with --start, e.g. "Play from beginning" in the Glass app)
     plex.load_resume = (mp.get_property("start") or "none") == "none" and { path = cur_path, t = before and before.t or 0 } or nil
     if not pending_resume and (mp.get_property("start") or "none") == "none" then
