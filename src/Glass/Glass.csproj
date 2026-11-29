@@ -8,6 +8,7 @@
     <AssemblyName>Glass</AssemblyName>
     <RootNamespace>Glass</RootNamespace>
     <ApplicationIcon>Assets\glass.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>0.1.0</Version>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
