@@ -506,22 +506,49 @@ public sealed class MainWindow : Window, IShell
 
     int topRowPressed;   // title-bar button pressed on the top row (HTMINBUTTON/HTMAXBUTTON/HTCLOSE)
 
+    [DllImport("user32.dll")] static extern IntPtr SetCapture(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+
     /// <summary>
-    /// Maximized, clicks on the very top row of the screen were dropped (the close button even lit
-    /// up, but nothing happened). Glass handles that row itself as whatever is just below it: the
-    /// title bar or one of its buttons.
+    /// Maximized, clicks on the very top row of the screen were dropped (the close button lit up, but
+    /// nothing happened). Windows reports that row as the button, but the press never completes: the
+    /// button-up for a title-bar press isn't reliably delivered. So Glass handles that row itself: on
+    /// press it captures the mouse, and on release (an ordinary button-up, which capture guarantees)
+    /// it runs the button if the pointer is still on it. Presses on the bar itself drag as usual.
     /// </summary>
     IntPtr TopEdgeHitTest(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        const int WM_NCHITTEST = 0x84, WM_NCLBUTTONDOWN = 0xA1, WM_NCLBUTTONUP = 0xA2, WM_NCLBUTTONDBLCLK = 0xA3;
-        if (msg is not (WM_NCHITTEST or WM_NCLBUTTONDOWN or WM_NCLBUTTONUP or WM_NCLBUTTONDBLCLK)) return IntPtr.Zero;
-        if (WindowState != WindowState.Maximized || fullscreen) { topRowPressed = 0; return IntPtr.Zero; }
-        var (hit, below) = TopRowHit(hwnd, lParam);
-        if (hit == 0)
+        const int WM_NCHITTEST = 0x84, WM_NCLBUTTONDOWN = 0xA1, WM_NCLBUTTONUP = 0xA2, WM_NCLBUTTONDBLCLK = 0xA3,
+            WM_LBUTTONUP = 0x202, WM_CAPTURECHANGED = 0x215;
+
+        // finishing a press that started on the top row
+        if (topRowPressed != 0 && msg is WM_LBUTTONUP or WM_NCLBUTTONUP)
         {
-            if (msg == WM_NCLBUTTONUP) topRowPressed = 0;
+            var pressed = topRowPressed;
+            topRowPressed = 0;
+            ReleaseCapture();
+            GetCursorPos(out var pt);
+            var (now, _) = TopRowHit(hwnd, (IntPtr)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF)));
+            if (now == 0) now = (int)DefWindowProc(hwnd, WM_NCHITTEST, IntPtr.Zero, (IntPtr)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF)));
+            TopEdgeLog($"up pressed={pressed} now={now} at {pt.X},{pt.Y}");
+            if (now == pressed)
+            {
+                if (pressed == 20) Close();
+                else if (pressed == 8) WindowState = WindowState.Minimized;
+                else if (pressed == 9) WindowState = WindowState.Normal;
+            }
+            handled = true;
             return IntPtr.Zero;
         }
+        if (msg == WM_CAPTURECHANGED && topRowPressed != 0 && lParam != hwnd) { topRowPressed = 0; return IntPtr.Zero; }
+
+        if (msg is not (WM_NCHITTEST or WM_NCLBUTTONDOWN or WM_NCLBUTTONDBLCLK)) return IntPtr.Zero;
+        if (WindowState != WindowState.Maximized || fullscreen) return IntPtr.Zero;
+        var (hit, below) = TopRowHit(hwnd, lParam);
+        if (msg != WM_NCHITTEST) TopEdgeLog($"{(msg == WM_NCLBUTTONDOWN ? "down" : "dbl")} wParam={wParam} hit={hit}");
+        if (hit == 0) return IntPtr.Zero;
         handled = true;
         switch (msg)
         {
@@ -529,27 +556,30 @@ public sealed class MainWindow : Window, IShell
                 return (IntPtr)hit;
             case WM_NCLBUTTONDOWN:
                 if (hit is 2 or 3)
-                {
                     // Drag (or restore by dragging) as if the bar was grabbed just below the edge.
-                    topRowPressed = 0;
                     DefWindowProc(hwnd, WM_NCLBUTTONDOWN, (IntPtr)2, below);
-                }
-                else topRowPressed = hit;
-                return IntPtr.Zero;
-            case WM_NCLBUTTONUP:
-                var pressed = topRowPressed;
-                topRowPressed = 0;
-                if (pressed != 0 && pressed == hit)
+                else
                 {
-                    if (hit == 20) Close();
-                    else if (hit == 8) WindowState = WindowState.Minimized;
-                    else if (hit == 9) WindowState = WindowState.Normal;
+                    topRowPressed = hit;
+                    SetCapture(hwnd);
                 }
                 return IntPtr.Zero;
             default: // double-click on the bar restores, as it does below the edge
                 if (hit is 2 or 3) WindowState = WindowState.Normal;
                 return IntPtr.Zero;
         }
+    }
+
+    // A few lines about top-row presses in %LOCALAPPDATA%\Glass\cache\topedge.log, in case this needs another look.
+    static void TopEdgeLog(string line)
+    {
+        try
+        {
+            var f = Path.Combine(Data.Settings.CacheDir, "topedge.log");
+            if (File.Exists(f) && new FileInfo(f).Length > 64 * 1024) File.Delete(f);
+            File.AppendAllText(f, $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+        }
+        catch { }
     }
 
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
