@@ -92,12 +92,7 @@ public sealed class MainWindow : Window, IShell
         SourceInitialized += (_, _) =>
         {
             DarkTitleBar();
-            var hwnd = new WindowInteropHelper(this).Handle;
-            HwndSource.FromHwnd(hwnd)?.AddHook(TopEdgeHitTest);
-            // also note what's under the pointer at the screen's top edge even if Glass gets no message
-            var poll = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-            poll.Tick += (_, _) => { if (WindowState == WindowState.Maximized && base.IsActive) TopEdgeTrace(hwnd, -1, IntPtr.Zero); };
-            poll.Start();
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(TopEdgeHitTest);
         };
         Loaded += async (_, _) => await Reload(goHome: true);
         PreviewKeyDown += OnKey;
@@ -527,7 +522,6 @@ public sealed class MainWindow : Window, IShell
     {
         const int WM_NCHITTEST = 0x84, WM_NCLBUTTONDOWN = 0xA1, WM_NCLBUTTONUP = 0xA2, WM_NCLBUTTONDBLCLK = 0xA3,
             WM_LBUTTONUP = 0x202, WM_CAPTURECHANGED = 0x215;
-        TopEdgeTrace(hwnd, msg, wParam);
 
         // finishing a press that started on the top row
         if (topRowPressed != 0 && msg is WM_LBUTTONUP or WM_NCLBUTTONUP)
@@ -538,7 +532,6 @@ public sealed class MainWindow : Window, IShell
             GetCursorPos(out var pt);
             var (now, _) = TopRowHit(hwnd, (IntPtr)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF)));
             if (now == 0) now = (int)DefWindowProc(hwnd, WM_NCHITTEST, IntPtr.Zero, (IntPtr)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF)));
-            TopEdgeLog($"up pressed={pressed} now={now} at {pt.X},{pt.Y}");
             if (now == pressed)
             {
                 if (pressed == 20) Close();
@@ -553,7 +546,6 @@ public sealed class MainWindow : Window, IShell
         if (msg is not (WM_NCHITTEST or WM_NCLBUTTONDOWN or WM_NCLBUTTONDBLCLK)) return IntPtr.Zero;
         if (WindowState != WindowState.Maximized || fullscreen) return IntPtr.Zero;
         var (hit, below) = TopRowHit(hwnd, lParam);
-        if (msg != WM_NCHITTEST) TopEdgeLog($"{(msg == WM_NCLBUTTONDOWN ? "down" : "dbl")} wParam={wParam} hit={hit}");
         if (hit == 0) return IntPtr.Zero;
         handled = true;
         switch (msg)
@@ -574,64 +566,6 @@ public sealed class MainWindow : Window, IShell
                 if (hit is 2 or 3) WindowState = WindowState.Normal;
                 return IntPtr.Zero;
         }
-    }
-
-    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT pt, int flags);
-    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
-    [DllImport("user32.dll")] static extern int GetDpiForWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT pt);
-    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, int flags);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder s, int n);
-    [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr hwnd, out int pid);
-    static string Describe(IntPtr w)
-    {
-        var top = GetAncestor(w, 2);
-        var sb = new System.Text.StringBuilder(128);
-        GetClassName(top, sb, sb.Capacity);
-        GetWindowThreadProcessId(top, out var pid);
-        string name = "";
-        try { name = System.Diagnostics.Process.GetProcessById(pid).ProcessName; } catch { }
-        return $"{name}/{sb}";
-    }
-    string lastTrace = "";
-
-    /// <summary>
-    /// While the pointer is on the top two rows of any screen, note which mouse messages reach Glass,
-    /// what Windows says is under the pointer there, and the window and screen positions. Repeats of
-    /// the same line are skipped.
-    /// </summary>
-    void TopEdgeTrace(IntPtr hwnd, int msg, IntPtr wParam)
-    {
-        if (msg is not (-1 or 0x84 or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0x200 or 0x201 or 0x202 or 0x21 or 0x2A2 or 0x246 or 0x247)) return;
-        try
-        {
-            if (!GetCursorPos(out var pt)) return;
-            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-            if (!GetMonitorInfo(MonitorFromPoint(pt, 2), ref mi) || pt.Y > mi.rcMonitor.Top + 1) return;
-            var lp = (IntPtr)(((pt.Y & 0xFFFF) << 16) | (pt.X & 0xFFFF));
-            int native = (int)DefWindowProc(hwnd, 0x84, IntPtr.Zero, lp);
-            GetWindowRect(hwnd, out var wr);
-            var under = WindowFromPoint(pt);
-            var line = $"msg=0x{msg:X} wp={wParam} pt={pt.X},{pt.Y} native={native} state={WindowState} " +
-                $"win={wr.Left},{wr.Top},{wr.Right},{wr.Bottom} mon={mi.rcMonitor.Left},{mi.rcMonitor.Top},{mi.rcMonitor.Right},{mi.rcMonitor.Bottom} " +
-                $"work={mi.rcWork.Top} dpi={GetDpiForWindow(hwnd)} under={(GetAncestor(under, 2) == hwnd ? "Glass" : Describe(under))}";
-            if (line == lastTrace) return;
-            lastTrace = line;
-            TopEdgeLog(line);
-        }
-        catch { }
-    }
-
-    // A few lines about top-row presses in %LOCALAPPDATA%\Glass\cache\topedge.log, in case this needs another look.
-    static void TopEdgeLog(string line)
-    {
-        try
-        {
-            var f = Path.Combine(Data.Settings.CacheDir, "topedge.log");
-            if (File.Exists(f) && new FileInfo(f).Length > 64 * 1024) File.Delete(f);
-            File.AppendAllText(f, $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
-        }
-        catch { }
     }
 
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
