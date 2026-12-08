@@ -595,8 +595,14 @@ public sealed class DetailPage : GlassPage
         season = s;
         foreach (Button b in seasonTabs.Children)
         {
+            // TV style: the chosen season is a solid white pill with dark text, the rest are outlined
             var on = b.Tag == s;
-            b.Template = Chrome(new TextBlock(), on ? Ui.Accent : Ui.GlassFill, on ? Ui.Accent : Ui.GlassHover, new CornerRadius(18), new Thickness(18, 0, 18, 0)).Template;
+            var white = new SolidColorBrush(Color.FromArgb(0xF2, 0xF4, 0xF4, 0xF6));
+            b.Template = Chrome(new TextBlock(), on ? white : new SolidColorBrush(Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF)),
+                on ? white : Ui.GlassFill, new CornerRadius(18), new Thickness(18, 0, 18, 0)).Template;
+            if (b.Content is Panel p)
+                foreach (var tb in p.Children.OfType<TextBlock>())
+                    tb.Foreground = on ? new SolidColorBrush(Color.FromRgb(0x0B, 0x0B, 0x0F)) : Ui.Muted;
         }
         // season actions: mark the season, upscaling for just this season
         seasonActions.Children.Clear();
