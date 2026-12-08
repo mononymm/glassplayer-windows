@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, wip]   # wip: compile check only, no release
     paths-ignore: ['README.md']
   workflow_dispatch:
 
@@ -37,6 +37,7 @@ jobs:
         run: Compress-Archive -Path mpv\* -DestinationPath Glass-mpv.zip -Force
 
       - name: Attest build provenance
+        if: github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
@@ -44,6 +45,7 @@ jobs:
             Glass-mpv.zip
 
       - name: Release notes
+        if: github.ref == 'refs/heads/main'
         shell: bash
         run: |
           prev=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
@@ -78,12 +80,14 @@ jobs:
           path: out/Glass.exe
 
       - name: Remove the old rolling "latest" release
+        if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release delete latest --cleanup-tag -y || true
 
       - name: Publish release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
