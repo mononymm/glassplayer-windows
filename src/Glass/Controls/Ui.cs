@@ -15,7 +15,7 @@ public static class Ui
 {
     public static readonly Color AccentColor = Color.FromRgb(0xF0, 0x30, 0x2C);
     public static readonly Brush Accent = Freeze(new SolidColorBrush(AccentColor));
-    public static readonly Color BgColor = Color.FromRgb(0x0E, 0x0F, 0x13);
+    public static readonly Color BgColor = Color.FromRgb(0x00, 0x00, 0x00);   // AMOLED: true black, like the TV app
     public static readonly Brush Bg = Freeze(new SolidColorBrush(BgColor));
     public static readonly Brush Text = Freeze(new SolidColorBrush(Color.FromRgb(0xF4, 0xF5, 0xF7)));
     public static readonly Brush Muted = Freeze(new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)));
@@ -34,7 +34,7 @@ public static class Ui
         IcoPlay = "", IcoBack = "", IcoCheck = "", IcoChevronR = "", IcoChevronL = "", IcoRefresh = "",
         IcoFolder = "", IcoInfo = "";
 
-    static T Freeze<T>(T f) where T : Freezable { f.Freeze(); return f; }
+    public static T Freeze<T>(T f) where T : Freezable { f.Freeze(); return f; }
 
     public static TextBlock T(string text, double size = 14, FontWeight? weight = null, Brush? color = null, double opacity = 1)
         => new()
@@ -455,8 +455,10 @@ public static class Ui
         foreach (var e in entries)
         {
             if (e is not { } en) { menu.Items.Add(new Border { Height = 1, Background = GlassEdge, Margin = new Thickness(6, 4, 6, 4) }); continue; }
-            var icon = Icon(en.glyph, 14, Muted).With(i => { i.Width = 20; i.TextAlignment = TextAlignment.Center; });
-            var label = T(en.label, 13.5, FontWeights.SemiBold).With(t => t.Margin = new Thickness(12, 0, 0, 0));
+            var red = en.label.StartsWith("Remove", StringComparison.Ordinal);
+            var idleIcon = red ? Accent : Muted;
+            var icon = Icon(en.glyph, 14, idleIcon).With(i => { i.Width = 20; i.TextAlignment = TextAlignment.Center; });
+            var label = T(en.label, 13.5, FontWeights.Medium, red ? Accent : null).With(t => t.Margin = new Thickness(12, 0, 0, 0));
             var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(icon);
             row.Children.Add(label);
@@ -465,8 +467,8 @@ public static class Ui
                 Child = row, CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 8, 22, 8),
                 Background = Brushes.Transparent, Cursor = Cursors.Hand, Margin = new Thickness(0, 1, 0, 1),
             };
-            item.MouseEnter += (_, _) => { item.Background = new SolidColorBrush(Color.FromArgb(0x2E, AccentColor.R, AccentColor.G, AccentColor.B)); icon.Foreground = Accent; };
-            item.MouseLeave += (_, _) => { item.Background = Brushes.Transparent; icon.Foreground = Muted; };
+            item.MouseEnter += (_, _) => { item.Background = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)); if (!red) icon.Foreground = Text; };
+            item.MouseLeave += (_, _) => { item.Background = Brushes.Transparent; icon.Foreground = idleIcon; };
             var act = en.click;
             item.MouseLeftButtonUp += (_, ev) => { ev.Handled = true; menu.IsOpen = false; act(); };
             menu.Items.Add(item);
@@ -479,7 +481,7 @@ public static class Ui
         if (menuTpl != null) return menuTpl;
         var tpl = new ControlTemplate(typeof(ContextMenu));
         var bd = new FrameworkElementFactory(typeof(Border));
-        bd.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0xF5, 0x17, 0x19, 0x1F)));
+        bd.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0xFA, 0x18, 0x18, 0x1D)));
         bd.SetValue(Border.BorderBrushProperty, GlassEdge);
         bd.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(16));

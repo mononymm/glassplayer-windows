@@ -260,20 +260,24 @@ public sealed class SectionPage : GlassPage
 
     readonly IShell shell;
     readonly Section section;
-    readonly WrapPanel wrap = new() { Margin = new Thickness(Ui.Inset - 6, 0, 40, 0) };
+    readonly WrapPanel wrap = new() { Margin = new Thickness(Ui.Inset - 6, 0, 56, 0) };
     readonly StackPanel sortBar = new() { Orientation = Orientation.Horizontal };
 
     public SectionPage(IShell shell, Section s)
     {
         this.shell = shell;
         section = s;
-        Body.Margin = new Thickness(0, 40, 0, 40);
-        Body.Children.Add(T(s.Name, 34, FontWeights.Bold).With(t => t.Margin = new Thickness(Ui.Inset, 30, 64, 6)));
-        Body.Children.Add(T($"{s.Items.Count} {(s.IsMovies ? "movies" : "shows")}", 14, color: Muted).With(t => t.Margin = new Thickness(Ui.Inset, 0, 64, 18)));
-
-        var tools = new DockPanel { Margin = new Thickness(Ui.Inset, 0, 64, 26), LastChildFill = false };
+        Body.Margin = new Thickness(0, 18, 0, 40);
+        // one row, like the TV: name, Sort pill, count (and the tile size on the right)
+        var tools = new DockPanel { Margin = new Thickness(Ui.Inset, 0, 220, 24), LastChildFill = false };
+        var name = T(s.Name, 24, FontWeights.Bold).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(0, 0, 20, 0); });
+        DockPanel.SetDock(name, Dock.Left);
+        tools.Children.Add(name);
         DockPanel.SetDock(sortBar, Dock.Left);
         tools.Children.Add(sortBar);
+        var count = T($"{s.Items.Count} {(s.IsMovies ? "titles" : "shows")}", 12.5, color: Faint).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(4, 0, 0, 0); });
+        DockPanel.SetDock(count, Dock.Left);
+        tools.Children.Add(count);
         var picker = TilePicker(shell.Settings.TileSize, SetTile);
         DockPanel.SetDock(picker, Dock.Right);
         tools.Children.Add(picker);
@@ -287,6 +291,61 @@ public sealed class SectionPage : GlassPage
         };
         BuildSortBar();
         Fill();
+        Children.Add(azBar);
+        azBar.MouseLeftButtonDown += (_, e) => { azBar.CaptureMouse(); JumpAt(e.GetPosition(azBar).Y); e.Handled = true; };
+        azBar.MouseMove += (_, e) => { if (azBar.IsMouseCaptured) JumpAt(e.GetPosition(azBar).Y); };
+        azBar.MouseLeftButtonUp += (_, _) => { azBar.ReleaseMouseCapture(); azActive = null; DrawAz(); };
+    }
+
+    // ---- A-Z bar down the right edge (title sort only), as on the TV ----
+
+    static readonly string[] Letters = new[] { "#" }.Concat(Enumerable.Range('A', 26).Select(c => ((char)c).ToString())).ToArray();
+    readonly StackPanel azBar = new()
+    {
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 60, 18, 20),
+        Background = Brushes.Transparent, Cursor = Cursors.Hand, Width = 26,
+    };
+    readonly List<(Item item, FrameworkElement card)> cards = new();
+    string? azActive;
+
+    static string LetterOf(Item it)
+    {
+        var t = string.IsNullOrEmpty(it.SortTitle) ? it.Title : it.SortTitle;
+        var c = t.Normalize(System.Text.NormalizationForm.FormD).FirstOrDefault(ch => !char.IsWhiteSpace(ch));
+        return c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' ? char.ToUpperInvariant(c).ToString() : "#";
+    }
+
+    void DrawAz()
+    {
+        azBar.Children.Clear();
+        azBar.Visibility = SortKey == "title" && cards.Count > 30 ? Visibility.Visible : Visibility.Collapsed;
+        if (azBar.Visibility != Visibility.Visible) return;
+        var have = cards.Select(c => LetterOf(c.item)).ToHashSet();
+        foreach (var l in Letters)
+        {
+            var on = l == azActive;
+            var tb = T(l, on ? 12 : 9.5, on ? FontWeights.SemiBold : FontWeights.Medium,
+                on ? new SolidColorBrush(Color.FromRgb(0x0B, 0x0B, 0x0F)) : new SolidColorBrush(Color.FromArgb((byte)(have.Contains(l) ? 0x90 : 0x38), 0xF4, 0xF4, 0xF6)));
+            tb.HorizontalAlignment = HorizontalAlignment.Center;
+            azBar.Children.Add(new Border
+            {
+                Height = 18, Width = on ? 22 : 26, CornerRadius = new CornerRadius(9), Child = tb, HorizontalAlignment = HorizontalAlignment.Center,
+                Background = on ? new SolidColorBrush(Color.FromArgb(0xF2, 0xF4, 0xF4, 0xF6)) : Brushes.Transparent,
+            }.With(b => tb.VerticalAlignment = VerticalAlignment.Center));
+        }
+    }
+
+    void JumpAt(double y)
+    {
+        var i = Math.Clamp((int)(y / 18), 0, Letters.Length - 1);
+        var l = Letters[i];
+        if (l == azActive) return;
+        azActive = l;
+        DrawAz();
+        var target = cards.FirstOrDefault(c => string.CompareOrdinal(LetterOf(c.item), l) >= 0).card;
+        if (target == null) return;
+        var pt = target.TranslatePoint(new Point(0, 0), Body);
+        Scroller.ScrollToVerticalOffset(Math.Max(0, pt.Y - 24));
     }
 
     void SetTile(double size)
@@ -299,20 +358,35 @@ public sealed class SectionPage : GlassPage
 
     string SortKey => shell.Settings.SectionSort.TryGetValue(section.Id, out var k) ? k : "title";
 
+    /// <summary>"Sort: Title ⌄" pill that opens the sort choices (TV style).</summary>
     void BuildSortBar()
     {
         sortBar.Children.Clear();
-        foreach (var (key, label) in Sorts)
+        var label = Sorts.FirstOrDefault(x => x.key == SortKey).label ?? "Title";
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(T($"Sort: {label}", 13, FontWeights.Medium, Muted).With(t => t.VerticalAlignment = VerticalAlignment.Center));
+        content.Children.Add(Icon("\uE70D", 9, Muted).With(i => { i.Margin = new Thickness(8, 2, 0, 0); i.VerticalAlignment = VerticalAlignment.Center; }));
+        var b = Chrome(content, new SolidColorBrush(Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF)), Ui.GlassFill, new CornerRadius(16), new Thickness(14, 0, 14, 0));
+        b.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+        b.BorderThickness = new Thickness(1);
+        b.Height = 32;
+        b.Margin = new Thickness(0, 0, 10, 0);
+        var menu = Menu();
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.PlacementTarget = b;
+        b.Click += (_, _) =>
         {
-            var on = key == SortKey;
-            var b = Chrome(T(label, 13, FontWeights.SemiBold, Brushes.White), on ? Ui.Accent : Ui.GlassFill, on ? Ui.Accent : Ui.GlassHover,
-                new CornerRadius(16), new Thickness(14, 0, 14, 0));
-            b.Height = 32;
-            b.Margin = new Thickness(0, 0, 8, 0);
-            var k = key;
-            b.Click += (_, _) => { shell.Settings.SectionSort[section.Id] = k; shell.SaveSettings(); BuildSortBar(); Fill(); };
-            sortBar.Children.Add(b);
-        }
+            FillMenu(menu, Sorts.Select(x =>
+            {
+                var k = x.key;
+                return ((string, string, Action)?)(x.label, k == SortKey ? IcoCheck : "", () =>
+                {
+                    shell.Settings.SectionSort[section.Id] = k; shell.SaveSettings(); BuildSortBar(); Fill();
+                });
+            }));
+            menu.IsOpen = true;
+        };
+        sortBar.Children.Add(b);
     }
 
     public static IEnumerable<Item> Sort(IEnumerable<Item> items, string key) => key switch
@@ -328,10 +402,16 @@ public sealed class SectionPage : GlassPage
     void Fill()
     {
         wrap.Children.Clear();
+        cards.Clear();
         var tile = SnapTile(shell.Settings.TileSize);
         var lib = shell.Library;
         foreach (var it in Sort(section.Items, SortKey))
-            wrap.Children.Add(PosterCard(lib, it, tile, () => shell.OpenItem(it)).With(c => c.Margin = new Thickness(6, 6, Math.Max(12, tile * 0.1), 22)));
+        {
+            var card = PosterCard(lib, it, tile, () => shell.OpenItem(it)).With(c => c.Margin = new Thickness(6, 6, Math.Max(12, tile * 0.1), 22));
+            wrap.Children.Add(card);
+            cards.Add((it, card));
+        }
+        DrawAz();
     }
 }
 
@@ -449,6 +529,8 @@ public sealed class DetailPage : GlassPage
                 var tab = Pill(name, null, () => ShowSeason(s), height: 36);
                 tab.Tag = s;
                 tab.Margin = new Thickness(0, 0, 10, 10);
+                var season0 = s;
+                if (Ui.MenuFor != null) RightClick(tab, () => Ui.MenuFor(season0), season0);
                 seasonTabs.Children.Add(tab);
             }
             Body.Children.Add(seasonActions);

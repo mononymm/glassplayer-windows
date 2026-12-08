@@ -64,10 +64,11 @@ public sealed class MainWindow : Window, IShell
         Ui.MenuFor = MenuFor;
 
         root.Children.Add(pageHost);
-        if (settings.SidebarExpanded) pageHost.Margin = new Thickness(NavExpanded - NavCollapsed, 0, 0, 0);
 
         sidebar = BuildSidebar();
         root.Children.Add(sidebar);
+
+        root.Children.Add(BuildClock());
 
         playerLayer.Children.Add(T("Starting mpv…", 14, color: Ui.Muted).With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center; }));
         root.Children.Add(playerLayer);
@@ -177,6 +178,11 @@ public sealed class MainWindow : Window, IShell
             {
                 var rest = season.Children.Where(e => e.File != null && e.Index <= it.Index).ToList();
                 if (rest.Count > 1) list.Add(("Mark watched up to here", IcoCheck, () => Mark(rest, true)));
+                var seasonEps = season.Children.Where(e => e.File != null).ToList();
+                var seasonName = season.Index == 0 ? "Specials" : $"season {season.Index}";
+                if (seasonEps.Any(e => !e.Watched)) list.Add(($"Mark {seasonName} as watched", IcoEye, () => Mark(seasonEps, true)));
+                var showEps = it.Show.Episodes.Where(e => e.File != null).ToList();
+                if (showEps.Any(e => !e.Watched)) list.Add(("Mark show as watched", IcoEye, () => Mark(showEps, true)));
                 list.Add(null);
                 list.Add(($"Go to {(season.Title != "" ? season.Title : $"Season {season.Index}")}", IcoList,
                     () => Navigate(new DetailPage(this, it.Show, season), "item:" + it.Show.Id)));
@@ -186,6 +192,11 @@ public sealed class MainWindow : Window, IShell
             {
                 list.Add(null);
                 list.Add(("Details", IcoInfo, () => OpenItem(it)));
+            }
+            if (Library.ContinueWatching().Any(c => c.Id == it.Id))
+            {
+                list.Add(null);
+                list.Add(("Remove from Continue watching", "\uE711", async () => { await Library.RemoveFromContinueWatching(it); RefreshCurrent(currentKey); }));
             }
         }
         else if (it.Kind == Kind.Show)
@@ -197,6 +208,20 @@ public sealed class MainWindow : Window, IShell
             var eps = it.Episodes.Where(e => e.File != null).ToList();
             if (eps.Any(e => !e.Watched)) list.Add(("Mark show as watched", IcoEye, () => Mark(eps, true)));
             if (eps.Any(e => e.Watched || e.InProgress)) list.Add(("Mark show as unwatched", IcoEyeOff, () => Mark(eps, false)));
+            if (it.UpNext() is { Season: { } upSeason })
+            {
+                list.Add(null);
+                list.Add(($"Go to {(upSeason.Title != "" ? upSeason.Title : $"Season {upSeason.Index}")}", IcoList,
+                    () => Navigate(new DetailPage(this, it, upSeason), "item:" + it.Id)));
+            }
+        }
+        else if (it.Kind == Kind.Season)
+        {
+            var eps = it.Children.Where(e => e.File != null).ToList();
+            if (eps.Any(e => !e.Watched)) list.Add(("Mark season as watched", IcoEye, () => Mark(eps, true)));
+            if (eps.Any(e => e.Watched || e.InProgress)) list.Add(("Mark season as unwatched", IcoEyeOff, () => Mark(eps, false)));
+            list.Add(null);
+            list.Add(($"Go to {it.Show.Title}", IcoShow, () => OpenItem(it.Show)));
         }
         // upscaling for this show / movie (the mpv script reads it when a file starts)
         var target = it.Kind == Kind.Episode ? it.Show : it;
@@ -226,100 +251,245 @@ public sealed class MainWindow : Window, IShell
     public void OpenItem(Item item) => Navigate(new DetailPage(this, item), "item:" + item.Show.Id);
     public void OpenSection(Section s) => Navigate(new SectionPage(this, s), "section:" + s.Id);
 
+    // ---------------------------------------------------------------- clock (top right, as on the TV)
+
+    readonly StackPanel clock = new()
+    {
+        Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 22, 30, 0), IsHitTestVisible = false,
+        Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 8, ShadowDepth = 1.5, Direction = 270, Opacity = 0.8, Color = Colors.Black },
+    };
+
+    UIElement BuildClock()
+    {
+        var date = T("", 13, color: Muted).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(0, 1, 12, 0); });
+        var time = T("", 17, FontWeights.SemiBold).With(t => t.VerticalAlignment = VerticalAlignment.Center);
+        clock.Children.Add(date);
+        clock.Children.Add(time);
+        void Tick()
+        {
+            var now = DateTime.Now;
+            date.Text = now.ToString("ddd, MMM d");
+            time.Text = now.ToString("h:mm tt");
+        }
+        Tick();
+        var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        t.Tick += (_, _) => Tick();
+        t.Start();
+        return clock;
+    }
+
     // ---------------------------------------------------------------- sidebar
 
-    const double NavCollapsed = 60, NavExpanded = 232;
+    // Like the TV's side bar: a narrow column of icons on true black that opens over the page
+    // (with labels, Settings and a Search pill) while the pointer is on it.
+    const double NavCollapsed = 64, NavExpanded = 260;
     readonly StackPanel navFooter = new();
     readonly StackPanel navHeader = new();
+    readonly Border navDim = new() { Background = new SolidColorBrush(Color.FromArgb(0x80, 0, 0, 0)), Opacity = 0, IsHitTestVisible = false };
+    bool navOpen;
+    System.Windows.Threading.DispatcherTimer? navCloseTimer;
 
     Border BuildSidebar()
     {
-        var stack = new DockPanel { LastChildFill = false, Margin = new Thickness(6) };
+        var stack = new DockPanel { LastChildFill = false, Margin = new Thickness(10, 16, 10, 12) };
         DockPanel.SetDock(navHeader, Dock.Top);
         stack.Children.Add(navHeader);
-        DockPanel.SetDock(nav, Dock.Top);
-        nav.Margin = new Thickness(0, 4, 0, 0);
-        stack.Children.Add(nav);
-        DockPanel.SetDock(navFooter, Dock.Top);
+        DockPanel.SetDock(navFooter, Dock.Bottom);
         stack.Children.Add(navFooter);
+        DockPanel.SetDock(nav, Dock.Top);
+        nav.Margin = new Thickness(0, 6, 0, 0);
+        stack.Children.Add(nav);
         var bar = new Border
         {
-            Width = settings.SidebarExpanded ? NavExpanded : NavCollapsed, Margin = new Thickness(12),
-            CornerRadius = new CornerRadius(18),
-            Background = new SolidColorBrush(Color.FromArgb(0xF0, 0x17, 0x19, 0x1F)), BorderBrush = Ui.GlassEdge, BorderThickness = new Thickness(1),
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Child = stack,
+            Width = NavCollapsed, Background = Brushes.Black, ClipToBounds = true,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Stretch, Child = stack,
         };
-        bar.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 28, ShadowDepth = 6, Opacity = 0.55, Color = Colors.Black };
+        pageHost.Margin = new Thickness(NavCollapsed, 0, 0, 0);
+        root.Children.Add(navDim);
+        bar.MouseEnter += (_, _) => { navCloseTimer?.Stop(); SetNavOpen(true); };
+        bar.MouseLeave += (_, _) =>
+        {
+            // a short grace period, so brushing past the edge doesn't snap it shut
+            navCloseTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+            navCloseTimer.Tick -= CloseNavTick;
+            navCloseTimer.Tick += CloseNavTick;
+            navCloseTimer.Start();
+        };
         return bar;
     }
 
-    void ToggleSidebar()
+    void CloseNavTick(object? s, EventArgs e)
     {
-        settings.SidebarExpanded = !settings.SidebarExpanded;
-        settings.Save();
-        var to = settings.SidebarExpanded ? NavExpanded : NavCollapsed;
-        var dur = TimeSpan.FromMilliseconds(260);
+        navCloseTimer?.Stop();
+        if (sidebar.ContextMenu?.IsOpen == true || nav.Children.OfType<FrameworkElement>().Any(c => c.ContextMenu?.IsOpen == true)) return;
+        SetNavOpen(false);
+    }
+
+    void SetNavOpen(bool open)
+    {
+        if (navOpen == open) return;
+        navOpen = open;
+        var dur = TimeSpan.FromMilliseconds(220);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        sidebar.BeginAnimation(WidthProperty, new DoubleAnimation(to, dur) { EasingFunction = ease });
-        // push the page over so nothing hides behind the wider bar
-        pageHost.BeginAnimation(MarginProperty, new ThicknessAnimation(new Thickness(settings.SidebarExpanded ? NavExpanded - NavCollapsed : 0, 0, 0, 0), dur) { EasingFunction = ease });
+        sidebar.BeginAnimation(WidthProperty, new DoubleAnimation(open ? NavExpanded : NavCollapsed, dur) { EasingFunction = ease });
+        sidebar.Background = open ? new SolidColorBrush(Color.FromRgb(0x0E, 0x0E, 0x13)) : Brushes.Black;
+        navDim.BeginAnimation(OpacityProperty, new DoubleAnimation(open ? 1 : 0, dur));
         RebuildNav();
     }
 
     void RebuildNav()
     {
+        var open = navOpen;
         navHeader.Children.Clear();
-        navHeader.Children.Add(NavButton("toggle", "\uE700", settings.SidebarExpanded ? "Collapse" : "Expand", ToggleSidebar));
-        navHeader.Children.Add(new Border { Height = 1, Background = Ui.GlassEdge, Margin = new Thickness(6, 4, 6, 2) });
+        // logo (+ name and version when open)
+        var logoRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 0, 0, 22), Height = 30 };
+        logoRow.Children.Add(new Image
+        {
+            Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/logo.png")),
+            Width = 28, Height = 28, VerticalAlignment = VerticalAlignment.Center,
+        }.With(i => RenderOptions.SetBitmapScalingMode(i, BitmapScalingMode.HighQuality)));
+        if (open)
+        {
+            logoRow.Children.Add(T("Glass", 17, FontWeights.SemiBold).With(t => { t.Margin = new Thickness(12, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; }));
+            var v = typeof(MainWindow).Assembly.GetName().Version;
+            logoRow.Children.Add(T(v == null ? "" : $"v{v.Major}.{v.Minor}.{v.Build}", 11, color: Faint)
+                .With(t => { t.Margin = new Thickness(8, 2, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; }));
+        }
+        navHeader.Children.Add(logoRow);
+        // Settings | Search: two small icons when closed, a round button and a long pill when open
+        if (open)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            var gear = RoundNav(IcoSettings, "Settings", ShowSettings);
+            DockPanel.SetDock(gear, Dock.Left);
+            row.Children.Add(gear);
+            row.Children.Add(SearchPill());
+            navHeader.Children.Add(row);
+        }
+        else
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Height = 40, Margin = new Thickness(0, 0, 0, 4) };
+            row.Children.Add(SmallNavIcon(IcoSettings, "Settings", ShowSettings));
+            row.Children.Add(SmallNavIcon(IcoSearch, "Search", () => GoTo("search", () => new SearchPage(this))));
+            navHeader.Children.Add(row);
+        }
+        navHeader.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(12, 12, 12, 6) });
+
         nav.Children.Clear();
         nav.Children.Add(NavButton("home", IcoHome, "Home", () => GoTo("home", () => new HomePage(this))));
-        foreach (var s in Sections)
+        var secs = Sections;
+        foreach (var s in secs)
         {
             var sec = s;
-            nav.Children.Add(NavButton("section:" + s.Id, s.IsMovies ? IcoMovie : IcoTv, s.Name, () => GoTo("section:" + sec.Id, () => new SectionPage(this, sec))));
+            var b = NavButton("section:" + s.Id, s.IsMovies ? IcoMovie : IcoTv, s.Name, () => GoTo("section:" + sec.Id, () => new SectionPage(this, sec)));
+            RightClick(b, () => LibraryMenu(sec));
+            nav.Children.Add(b);
         }
-        nav.Children.Add(NavButton("search", IcoSearch, "Search", () => GoTo("search", () => new SearchPage(this))));
         navFooter.Children.Clear();
-        navFooter.Children.Add(new Border { Height = 1, Background = Ui.GlassEdge, Margin = new Thickness(6, 6, 6, 6) });
         navFooter.Children.Add(NavButton("libraries", "\uE70F", "Edit libraries", () => GoTo("libraries", () => new LibrariesPage(this, RebuildNav))));
         navFooter.Children.Add(NavButton("refresh", IcoRefresh, "Refresh", async () => await Reload(goHome: currentKey == "home")));
-        navFooter.Children.Add(NavButton("settings", IcoSettings, "Settings", ShowSettings));
+        if (open)
+            navFooter.Children.Add(T("Right-click a library to move or hide it", 11, color: Faint)
+                .With(t => { t.Margin = new Thickness(12, 10, 0, 0); t.TextWrapping = TextWrapping.Wrap; }));
         HighlightNav();
     }
 
-    static readonly Brush NavHover = new SolidColorBrush(Color.FromArgb(0x24, 0xF0, 0x30, 0x2C));
-    static readonly Brush NavActive = new SolidColorBrush(Color.FromArgb(0x38, 0xF0, 0x30, 0x2C));
+    IEnumerable<(string, string, Action)?> LibraryMenu(Section sec)
+    {
+        var order = Sections.Select(x => x.Id).ToList();
+        var i = order.IndexOf(sec.Id);
+        void Move(int d)
+        {
+            var j = i + d;
+            if (i < 0 || j < 0 || j >= order.Count) return;
+            (order[i], order[j]) = (order[j], order[i]);
+            // keep hidden libraries' places at the end of the saved order
+            settings.SectionOrder = order.Concat(settings.SectionOrder.Where(id => !order.Contains(id))).ToList();
+            settings.Save();
+            RebuildNav();
+        }
+        var list = new List<(string, string, Action)?>();
+        if (i > 0) list.Add(("Move up", "\uE74A", () => Move(-1)));
+        if (i < order.Count - 1) list.Add(("Move down", "\uE74B", () => Move(1)));
+        list.Add(null);
+        list.Add(("Hide library", "\uED1A", () =>
+        {
+            if (!settings.HiddenSections.Contains(sec.Id)) settings.HiddenSections.Add(sec.Id);
+            settings.Save();
+            RebuildNav();
+            if (currentKey == "section:" + sec.Id) GoTo("home", () => new HomePage(this));
+        }));
+        return list;
+    }
 
-    /// <summary>A sidebar row in the same style as the right-click menu: icon column, label when expanded.</summary>
+    static readonly Brush NavOn = Freeze(new SolidColorBrush(Color.FromArgb(0x2E, 0xFF, 0xFF, 0xFF)));
+    static readonly Brush NavHover = Freeze(new SolidColorBrush(Color.FromArgb(0xF2, 0xF4, 0xF4, 0xF6)));
+    static readonly Brush NavHoverText = Freeze(new SolidColorBrush(Color.FromRgb(0x0B, 0x0B, 0x0F)));
+    static readonly Brush NavIdle = Freeze(new SolidColorBrush(Color.FromArgb(0x7A, 0xF4, 0xF4, 0xF6)));
+
+    /// <summary>A side bar row: icon, and the label when open. Selected = soft white pill, hover = solid white (like TV focus).</summary>
     Border NavButton(string key, string glyph, string label, Action click)
     {
         var g = new Grid { Height = 42 };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var icon = Icon(glyph, 16, Ui.Muted).With(i => { i.HorizontalAlignment = HorizontalAlignment.Center; i.TextAlignment = TextAlignment.Center; });
+        var icon = Icon(glyph, 17, NavIdle).With(i => { i.HorizontalAlignment = HorizontalAlignment.Center; i.TextAlignment = TextAlignment.Center; });
         g.Children.Add(icon);
-        var text = T(label, 13.5, FontWeights.SemiBold, Ui.Muted).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(0, 0, 12, 0); });
+        var text = T(label, 14, FontWeights.Medium, NavIdle).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.Margin = new Thickness(4, 0, 12, 0); t.TextTrimming = TextTrimming.CharacterEllipsis; });
         Grid.SetColumn(text, 1);
-        text.Visibility = settings.SidebarExpanded ? Visibility.Visible : Visibility.Collapsed;
+        text.Visibility = navOpen ? Visibility.Visible : Visibility.Collapsed;
         g.Children.Add(text);
         var row = new Border
         {
-            Child = g, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 1, 0, 1), Tag = key,
+            Child = g, CornerRadius = new CornerRadius(21), Margin = new Thickness(0, 1, 0, 1), Tag = key,
             Background = Brushes.Transparent, Cursor = Cursors.Hand,
         };
-        if (!settings.SidebarExpanded)
-            row.ToolTip = new ToolTip { Content = label, Placement = System.Windows.Controls.Primitives.PlacementMode.Right };
-        var plain = key == "toggle";
-        row.MouseEnter += (_, _) =>
-        {
-            if (IsActive(row)) return;
-            row.Background = plain ? Ui.GlassFill : NavHover;
-            icon.Foreground = plain ? Ui.Text : Ui.Accent;
-            text.Foreground = Ui.Text;
-        };
+        row.MouseEnter += (_, _) => { row.Background = NavHover; icon.Foreground = NavHoverText; text.Foreground = NavHoverText; };
         row.MouseLeave += (_, _) => HighlightNav();
         row.MouseLeftButtonUp += (_, e) => { e.Handled = true; click(); };
         return row;
+    }
+
+    Border RoundNav(string glyph, string tip, Action click)
+    {
+        var icon = Icon(glyph, 16, Muted).With(i => { i.HorizontalAlignment = HorizontalAlignment.Center; i.VerticalAlignment = VerticalAlignment.Center; });
+        var b = new Border
+        {
+            Width = 40, Height = 40, CornerRadius = new CornerRadius(20), Child = icon, Cursor = Cursors.Hand,
+            Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)), ToolTip = tip, Margin = new Thickness(0, 0, 8, 0),
+        };
+        b.MouseEnter += (_, _) => { b.Background = NavHover; icon.Foreground = NavHoverText; };
+        b.MouseLeave += (_, _) => { b.Background = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF)); icon.Foreground = Muted; };
+        b.MouseLeftButtonUp += (_, e) => { e.Handled = true; click(); };
+        return b;
+    }
+
+    Border SearchPill()
+    {
+        var icon = Icon(IcoSearch, 14, Muted).With(i => i.VerticalAlignment = VerticalAlignment.Center);
+        var label = T("Search", 14, FontWeights.Medium, Muted).With(t => { t.Margin = new Thickness(10, 0, 0, 0); t.VerticalAlignment = VerticalAlignment.Center; });
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(16, 0, 0, 0), Children = { icon, label } };
+        var idle = new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
+        var b = new Border
+        {
+            Height = 40, CornerRadius = new CornerRadius(20), Child = sp, Cursor = Cursors.Hand, Background = idle,
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+        };
+        b.MouseEnter += (_, _) => { b.Background = NavHover; icon.Foreground = NavHoverText; label.Foreground = NavHoverText; };
+        b.MouseLeave += (_, _) => { b.Background = idle; icon.Foreground = Muted; label.Foreground = Muted; };
+        b.MouseLeftButtonUp += (_, e) => { e.Handled = true; GoTo("search", () => new SearchPage(this)); };
+        return b;
+    }
+
+    Border SmallNavIcon(string glyph, string tip, Action click)
+    {
+        var icon = Icon(glyph, 15, NavIdle).With(i => { i.HorizontalAlignment = HorizontalAlignment.Center; i.VerticalAlignment = VerticalAlignment.Center; });
+        var b = new Border { Width = 22, Height = 30, Child = icon, Cursor = Cursors.Hand, Background = Brushes.Transparent, ToolTip = tip };
+        b.MouseEnter += (_, _) => icon.Foreground = Ui.Text;
+        b.MouseLeave += (_, _) => icon.Foreground = NavIdle;
+        b.MouseLeftButtonUp += (_, e) => { e.Handled = true; click(); };
+        return b;
     }
 
     bool IsActive(Border row)
@@ -335,9 +505,9 @@ public sealed class MainWindow : Window, IShell
                 if (c is Border { Child: Grid g } row && row.Tag is string)
                 {
                     var on = IsActive(row);
-                    row.Background = on ? NavActive : Brushes.Transparent;
+                    row.Background = on ? NavOn : Brushes.Transparent;
                     foreach (var t in g.Children.OfType<TextBlock>())
-                        t.Foreground = on ? (t.FontFamily == Ui.Icons ? Ui.Accent : Ui.Text) : Ui.Muted;
+                        t.Foreground = on ? Brushes.White : NavIdle;
                 }
     }
 
@@ -360,7 +530,9 @@ public sealed class MainWindow : Window, IShell
         var start = Math.Max(0, item.File == null ? 0 : list.FindIndex(e => PlexLibrary.NormPath(e.File!) == PlexLibrary.NormPath(item.File)));
 
         mpv ??= CreatePlayer();
+        SetNavOpen(false);
         sidebar.Visibility = Visibility.Collapsed;
+        clock.Visibility = Visibility.Collapsed;
         playerLayer.Visibility = Visibility.Visible;
         playerLayer.Opacity = 0;
         playerLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(200)));
@@ -392,6 +564,7 @@ public sealed class MainWindow : Window, IShell
             SetFullscreen(false);
             playerLayer.Visibility = Visibility.Collapsed;
             sidebar.Visibility = Visibility.Visible;
+            clock.Visibility = Visibility.Visible;
             Activate();
             // pick up the new watch progress
             var keep = currentKey;

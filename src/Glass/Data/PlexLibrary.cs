@@ -322,6 +322,22 @@ public sealed class PlexLibrary
         catch { return false; }
     }
 
+    /// <summary>Takes an item off Plex's Continue Watching (its progress is kept).</summary>
+    public async Task RemoveFromContinueWatching(Item it)
+    {
+        serverContinue?.Remove(it.Id);
+        var token = PlexPref("PlexOnlineToken");
+        if (token == null) return;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Put, $"http://127.0.0.1:32400/actions/removeFromContinueWatching?ratingKey={it.Id}");
+            req.Headers.Add("X-Plex-Token", token);
+            using var resp = await plexHttp.SendAsync(req);
+        }
+        catch { }
+        serverContinueAt = DateTime.MinValue;   // read Plex's list again next time
+    }
+
     /// <summary>
     /// Plex can offer the second half of a "S01E01-E02" file after the first half was watched,
     /// which is the same file again. Move such an episode on to the next one in a different file.

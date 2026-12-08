@@ -17,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\glass.ico" />
+    <Resource Include="Assets\logo.png" />
   </ItemGroup>
 </Project>

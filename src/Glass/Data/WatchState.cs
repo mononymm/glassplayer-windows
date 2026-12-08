@@ -45,8 +45,9 @@ public static class WatchState
                 try
                 {
                     var verb = watched ? "scrobble" : "unscrobble";
-                    var url = $"http://127.0.0.1:32400/:/{verb}?key={it.Id}&identifier=com.plexapp.plugins.library&X-Plex-Token={Uri.EscapeDataString(token)}";
-                    using var resp = await http.GetAsync(url);
+                    using var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:32400/:/{verb}?key={it.Id}&identifier=com.plexapp.plugins.library");
+                    req.Headers.Add("X-Plex-Token", token);   // header, so the token stays out of the URL
+                    using var resp = await http.SendAsync(req);
                     ok = resp.IsSuccessStatusCode;
                 }
                 catch { ok = false; }
