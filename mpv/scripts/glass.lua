@@ -916,7 +916,7 @@ local function render_menu(dt, cw, panel_top)
     for _, t in ipairs(tracks(m.kind)) do
         rows[#rows + 1] = { label = track_label(t), detail = t.codec, selected = t.selected,
             action = function()
-                if m.kind == "sub" then subpick.how = "user" end
+                if m.kind == "sub" then subpick.how = "user" else subpick.ahow = "user" end
                 mp.set_property_number(m.kind == "sub" and "sid" or "aid", t.id)
             end }
     end
@@ -1251,11 +1251,14 @@ WHERE mi.metadata_type IN (1, 4) AND mp.file IS NOT NULL;
 -- otherwise the account's subtitle setting (language + "always" / "with foreign audio" / manual).
 -- Read in separate queries so a Plex version without these tables can't break the library read.
 subpick.SUBS_SQL = [[
-SELECT mp.file, ps.selected_subtitle_stream_id, IFNULL(ss.[index], -1), IFNULL(ss.url, ''), IFNULL(ss.language, '')
+SELECT mp.file, IFNULL(ps.selected_subtitle_stream_id, ''), IFNULL(ss.[index], -1), IFNULL(ss.url, ''), IFNULL(ss.language, ''),
+       IFNULL(au.[index], -1)
 FROM media_part_settings ps
 JOIN media_parts mp ON mp.id = ps.media_part_id
 LEFT JOIN media_streams ss ON ss.id = ps.selected_subtitle_stream_id
-WHERE ps.account_id = %d AND ps.selected_subtitle_stream_id IS NOT NULL AND mp.file IS NOT NULL;
+LEFT JOIN media_streams au ON au.id = ps.selected_audio_stream_id
+WHERE ps.account_id = %d AND mp.file IS NOT NULL
+  AND (ps.selected_subtitle_stream_id IS NOT NULL OR ps.selected_audio_stream_id IS NOT NULL);
 ]]
 subpick.ACCT_SQL = [[
 SELECT IFNULL(default_subtitle_language, ''), IFNULL(auto_select_subtitle, 0), IFNULL(default_audio_language, '')
@@ -1269,7 +1272,22 @@ function subpick.lang2(l)
     return subpick.LANG2[l] or l
 end
 function subpick.file_name(p) return ((p or ""):gsub("\\", "/"):match("([^/]+)$") or ""):lower() end
+-- The audio track picked for this file in Plex (e.g. Japanese instead of the English default).
+function subpick.apply_audio()
+    if not cur_path or subpick.path ~= cur_path or subpick.ahow then return end
+    local want = plex.audiosel and plex.audiosel[plex_norm(cur_path)]
+    if not want then return end
+    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+        if t.type == "audio" and not t.external and t["ff-index"] == want then
+            subpick.ahow = "plex"
+            if not t.selected then mp.set_property_number("aid", t.id) end
+            return
+        end
+    end
+end
+
 function subpick.apply()
+    subpick.apply_audio()   -- first: the subtitle setting "with foreign audio" depends on it
     if not cur_path or subpick.path ~= cur_path or subpick.how == "user" or subpick.how == "plex" then return end
     local tracks = mp.get_property_native("track-list") or {}
     local sel = plex.subsel and plex.subsel[plex_norm(cur_path)]
@@ -1336,13 +1354,18 @@ function subpick.read(dbspec, live)
     end
     run(subpick.SUBS_SQL, function(rows)
         if rows then
-            local sel = {}
+            local sel, aud = {}, {}
             for _, c in ipairs(rows) do
                 if #c >= 5 and c[1] ~= "" then
-                    sel[plex_norm(c[1])] = { id = tonumber(c[2]) or 0, index = tonumber(c[3]) or -1, url = c[4], lang = c[5] }
+                    local key = plex_norm(c[1])
+                    if c[2] ~= "" then
+                        sel[key] = { id = tonumber(c[2]) or 0, index = tonumber(c[3]) or -1, url = c[4], lang = c[5] }
+                    end
+                    local ai = tonumber(c[6] or "") or -1
+                    if ai >= 0 then aud[key] = ai end
                 end
             end
-            plex.subsel = sel
+            plex.subsel, plex.audiosel = sel, aud
         end
         run(subpick.ACCT_SQL, function(arows)
             local c = arows and arows[1]
@@ -2965,7 +2988,7 @@ mp.register_event("file-loaded", function()
     -- library screen. Read the saved position before this load refreshes the record below.
     -- remember what mpv knew at open time, so a late Plex answer can still win if it's newer
     local before = positions[cur_path]
-    subpick.path, subpick.how = cur_path, nil
+    subpick.path, subpick.how, subpick.ahow = cur_path, nil, nil
     subpick.apply()
     -- (skipped when started with --start, e.g. "Play from beginning" in the Glass app)
     plex.load_resume = (mp.get_property("start") or "none") == "none" and { path = cur_path, t = before and before.t or 0 } or nil
