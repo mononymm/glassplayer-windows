@@ -621,11 +621,19 @@ local function render_controls(now, dt, a, cw)
 
     -- no panel: a shadow rises from the bottom edge (as on YouTube) and the controls sit on it
     do
-        local top, n = H - 230 * S, 40
-        local hgt = (H - top) / n
-        for i = 0, n - 1 do
-            local t = (i + 0.5) / n
-            fill("000000", 0.86 * (t ^ 1.6) * a, box(0, top + i * hgt, cw, top + (i + 1) * hgt + 1))
+        -- Layers stacked from each step down to the bottom (not bands side by side), each blurred at
+        -- its top edge: nothing meets edge to edge, so there are no seams to show as lines.
+        local top, n = H - 230 * S, 32
+        local step_h = (H - top) / n
+        local prev_t = 1                      -- light let through so far
+        for i = 1, n do
+            local want = 0.86 * (((i - 0.5) / n) ^ 1.6) * a     -- target darkness at this depth
+            local t = 1 - want
+            local alpha = clamp(1 - t / prev_t, 0, 1)
+            if alpha > 0.002 then
+                fill("000000", alpha, box(-20 * S, top + (i - 1) * step_h, cw + 20 * S, H + 40 * S), step_h)
+            end
+            prev_t = t
         end
     end
     local side = 24 * S                         -- left and right margin of the bar
