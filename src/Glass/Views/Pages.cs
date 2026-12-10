@@ -555,8 +555,9 @@ public sealed class DetailPage : GlassPage
 
     async void Mark(List<Item> items, bool watched)
     {
-        await WatchState.SetAsync(shell.Settings, items, watched);
-        shell.RefreshPage();
+        var job = WatchState.SetAsync(shell.Settings, items, watched);
+        shell.RefreshPage();   // already changed in the library; Plex catches up in the background
+        try { await job; } catch { }
     }
 
     /// <summary>"Upscaling: Live Action ▾" button that opens a menu of modes for a show, season or movie.</summary>

@@ -15,15 +15,23 @@ namespace Glass.Data;
 /// </summary>
 public static class WatchState
 {
-    static readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(3) };
+    static readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(60) };   // per call limits are set where each call is made
 
-    public static async Task SetAsync(Settings settings, IEnumerable<Item> items, bool watched)
+    // One marking job at a time, in the order they were asked for, so a second mark never races the first.
+    static readonly SemaphoreSlim gate = new(1, 1);
+
+    /// <summary>
+    /// Marks items watched / unwatched. The in-memory library changes at once (so the page can redraw
+    /// straight away); the files and Plex are updated in the background, and this returns when that's done.
+    /// Plex gets one request for a whole show or a whole season instead of one per episode.
+    /// </summary>
+    public static Task SetAsync(Settings settings, IEnumerable<Item> items, bool watched)
     {
         var list = items.Where(i => i.IsPlayable && !string.IsNullOrEmpty(i.File)).ToList();
-        if (list.Count == 0) return;
+        if (list.Count == 0) return Task.CompletedTask;
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        // 1. update the in-memory library so the UI reflects it right away
+        // 1. the in-memory library, so the UI reflects it right away
         foreach (var it in list)
         {
             it.Watched = watched;
@@ -31,33 +39,64 @@ public static class WatchState
             it.LastViewed = DateTime.Now;
         }
 
-        // 2. mpv's own record (newest wins against Plex in both Glass and the mpv library)
-        try { UpdatePositions(settings, list, watched, now); } catch { }
-
-        // 3. Plex: direct if the server answers on this PC, otherwise the sync queue
-        var failed = new List<Item>();
-        var token = PlexToken();
-        foreach (var it in list)
+        // 2. everything else off the UI thread
+        return Task.Run(async () =>
         {
-            var ok = false;
-            if (token != null)
+            await gate.WaitAsync();
+            try
             {
-                try
+                try { UpdatePositions(settings, list, watched, now); } catch { }
+                var failed = await TellPlex(list, watched);
+                if (failed.Count > 0)
                 {
-                    var verb = watched ? "scrobble" : "unscrobble";
-                    using var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:32400/:/{verb}?key={it.Id}&identifier=com.plexapp.plugins.library");
-                    req.Headers.Add("X-Plex-Token", token);   // header, so the token stays out of the URL
-                    using var resp = await http.SendAsync(req);
-                    ok = resp.IsSuccessStatusCode;
+                    try { QueueForSync(settings, failed, watched, now); } catch { }
                 }
-                catch { ok = false; }
             }
-            if (!ok) failed.Add(it);
-        }
-        if (failed.Count > 0)
+            finally { gate.Release(); }
+        });
+    }
+
+    /// <summary>
+    /// Plex marks every episode under a show or season with one call, so ask that way when a whole
+    /// show or season is in the list; the rest go a few at a time. Returns what Plex didn't take.
+    /// </summary>
+    static async Task<List<Item>> TellPlex(List<Item> list, bool watched)
+    {
+        var token = PlexToken();
+        if (token == null) return list;
+        var calls = new List<(int key, List<Item> covers)>();
+        var left = new HashSet<Item>(list);
+        foreach (var show in list.Select(i => i.Show).Where(s => s != null && s.Kind == Kind.Show).Distinct())
         {
-            try { QueueForSync(settings, failed, watched, now); } catch { }
+            var eps = show.Episodes.Where(e => e.IsPlayable && !string.IsNullOrEmpty(e.File)).ToList();
+            if (eps.Count > 1 && eps.All(left.Contains)) { calls.Add((show.Id, eps)); left.ExceptWith(eps); }
         }
+        foreach (var season in left.Select(i => i.Season).Where(s => s != null).Distinct().ToList())
+        {
+            var eps = season!.Children.Where(e => e.IsPlayable && !string.IsNullOrEmpty(e.File)).ToList();
+            if (eps.Count > 1 && eps.All(left.Contains)) { calls.Add((season.Id, eps)); left.ExceptWith(eps); }
+        }
+        calls.AddRange(left.Select(i => (i.Id, new List<Item> { i })));
+
+        var verb = watched ? "scrobble" : "unscrobble";
+        var failed = new System.Collections.Concurrent.ConcurrentBag<Item>();
+        using var lanes = new SemaphoreSlim(4);   // a few at once: quick, without flooding the server
+        await Task.WhenAll(calls.Select(async c =>
+        {
+            await lanes.WaitAsync();
+            try
+            {
+                // a whole show can take Plex a while; single episodes shouldn't
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(c.covers.Count > 1 ? 30 : 5));
+                using var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:32400/:/{verb}?key={c.key}&identifier=com.plexapp.plugins.library");
+                req.Headers.Add("X-Plex-Token", token);   // header, so the token stays out of the URL
+                using var resp = await http.SendAsync(req, cts.Token);
+                if (!resp.IsSuccessStatusCode) foreach (var it in c.covers) failed.Add(it);
+            }
+            catch { foreach (var it in c.covers) failed.Add(it); }
+            finally { lanes.Release(); }
+        }));
+        return failed.ToList();
     }
 
     static void UpdatePositions(Settings settings, List<Item> items, bool watched, long now)
@@ -66,11 +105,11 @@ public static class WatchState
         JsonObject root;
         try { root = File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? new() : new(); }
         catch { root = new(); }
-        var keys = root.Select(kv => kv.Key).ToList();
+        var byNorm = new Dictionary<string, string>();
+        foreach (var kv in root) byNorm.TryAdd(PlexLibrary.NormPath(kv.Key), kv.Key);
         foreach (var it in items)
         {
-            var norm = PlexLibrary.NormPath(it.File!);
-            var key = keys.FirstOrDefault(k => PlexLibrary.NormPath(k) == norm) ?? it.File!;
+            var key = byNorm.TryGetValue(PlexLibrary.NormPath(it.File!), out var k) ? k : it.File!;
             var entry = root[key] as JsonObject ?? new JsonObject();
             entry["pos"] = 0;
             entry["done"] = watched;

@@ -242,10 +242,12 @@ public sealed class MainWindow : Window, IShell
         return list;
     }
 
+    /// <summary>Marks at once on screen; Plex and the files catch up in the background.</summary>
     async void Mark(IEnumerable<Item> items, bool watched)
     {
-        await WatchState.SetAsync(settings, items, watched);
-        RefreshCurrent(currentKey);
+        var job = WatchState.SetAsync(settings, items, watched);
+        RefreshCurrent(currentKey);   // the library already shows the change
+        try { await job; } catch { }
     }
 
     public void OpenItem(Item item) => Navigate(new DetailPage(this, item), "item:" + item.Show.Id);
