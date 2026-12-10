@@ -107,8 +107,6 @@ public sealed class MainWindow : Window, IShell
         PreviewKeyDown += OnKey;
         PreviewMouseMove += OnMouseMoved;
         cursorTimer.Tick += (_, _) => { cursorTimer.Stop(); if (Theater && playerLayer.Visibility != Visibility.Visible) Mouse.OverrideCursor = Cursors.None; };
-        // last time was theater: the choice screen opens full screen, readable from the couch
-        if (settings.Theater) Loaded += (_, _) => SetFullscreen(true);
         MouseUp += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) GoBack(); };
         Closing += (_, _) => mpv?.Stop();
     }
