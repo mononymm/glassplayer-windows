@@ -363,7 +363,8 @@ public static class Ui
             var chevron = Icon(left ? IcoChevronL : IcoChevronR, 24, Brushes.White).With(i =>
             {
                 i.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-                i.Margin = new Thickness(left ? Inset + 2 : 0, 0, left ? 0 : 26, 0);
+                // mirror images: each arrow sits in the gutter beside the cards, the same distance in from its edge
+                i.Margin = new Thickness(left ? 26 : 0, 0, left ? 0 : 26, 0);
                 i.Opacity = 0.7;
                 i.Effect = glowFx;
             });
@@ -372,7 +373,7 @@ public static class Ui
             {
                 // the left one runs from the page's very edge (next to the side bar), so cards
                 // scrolling off to the left fade out instead of showing in a gap before the shading
-                Width = left ? Inset + 116 : 140, Child = g, Cursor = Cursors.Hand, Background = Brushes.Transparent,
+                Width = left ? Inset + 76 : 140, Child = g, Cursor = Cursors.Hand, Background = Brushes.Transparent,
                 HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right,
                 Margin = new Thickness(0, 22, 0, 62),   // cover the cards, not the titles under them
                 Opacity = 0, IsHitTestVisible = false,
