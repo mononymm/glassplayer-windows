@@ -197,7 +197,7 @@ public sealed class HomePage : GlassPage
         // theater mode: the hero shows whatever card the remote is on (after it rests there a moment)
         var follow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
         Item? pending = null;
-        follow.Tick += (_, _) => { follow.Stop(); if (pending != null) RenderHero(pending, dots: false); };
+        follow.Tick += (_, _) => { follow.Stop(); if (pending != null) RenderHero(pending, withDots: false); };
         void OnMoved(FrameworkElement el)
         {
             if (el.Tag is not Item it || !IsAncestorOf(el)) return;
@@ -214,12 +214,12 @@ public sealed class HomePage : GlassPage
     {
         if (heroItems.Count == 0) return;
         heroIndex = (i % heroItems.Count + heroItems.Count) % heroItems.Count;
-        RenderHero(heroItems[heroIndex], dots: true);
+        RenderHero(heroItems[heroIndex], withDots: true);
     }
 
     Item? heroShown;
 
-    void RenderHero(Item it, bool dots)
+    void RenderHero(Item it, bool withDots)
     {
         if (ReferenceEquals(it, heroShown)) return;
         heroShown = it;
@@ -250,7 +250,7 @@ public sealed class HomePage : GlassPage
         fresh.Children.Add(buttons);
 
         // dots
-        if (dots && heroItems.Count > 1)
+        if (withDots && heroItems.Count > 1)
         {
             var dots = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 26, 0, 0) };
             for (int d = 0; d < heroItems.Count; d++)

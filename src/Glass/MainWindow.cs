@@ -133,7 +133,7 @@ public sealed class MainWindow : Window, IShell
         if (current != null)
         {
             back.Push((current, currentKey, (current as GlassPage)?.Scroller.VerticalOffset ?? 0));
-            if (remote.Focused != null && !remote.InSide) ringOn[current] = remote.Focused;
+            if (remote.Focused != null && !remote.InSide) ringOn.AddOrUpdate(current, remote.Focused);
         }
         Show(page, key, animate: true);
     }
