@@ -344,7 +344,7 @@ public static class Ui
                 StartPoint = new Point(left ? 0 : 1, 0.5), EndPoint = new Point(left ? 1 : 0, 0.5),
                 GradientStops =
                 {
-                    new GradientStop(Color.FromArgb(A(strength), 0x05, 0x06, 0x08), 0),
+                    new GradientStop(Color.FromArgb(A(strength), c.R, c.G, c.B), 0),   // same black as the side bar, so there's no seam
                     new GradientStop(Color.FromArgb(A(strength * 0.72), c.R, c.G, c.B), 0.35),
                     new GradientStop(Color.FromArgb(A(strength * 0.30), c.R, c.G, c.B), 0.70),
                     new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 1),

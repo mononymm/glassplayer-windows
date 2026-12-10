@@ -38,7 +38,9 @@ public class GlassPage : Grid
         Background = Ui.Bg;
         Scroller = new ScrollViewer
         {
-            Content = Body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            // no visible scroll bar (as on the TV): it took a strip down the right that stopped rows,
+            // their edge shading and the backdrop short of the window edge. Wheel, keys and the A-Z bar scroll.
+            Content = Body, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Focusable = false, PanningMode = PanningMode.VerticalOnly,
         };
         SmoothScroll.SetEnabled(Scroller, true);
