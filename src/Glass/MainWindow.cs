@@ -93,6 +93,9 @@ public sealed class MainWindow : Window, IShell
             }
         };
         root.Children.Add(loading);
+        // first: Desktop or Theater (the library loads behind it)
+        launch = new LaunchScreen(settings.Theater, Launch, Close);
+        root.Children.Add(launch);
         Content = root;
 
         SourceInitialized += (_, _) =>
@@ -104,7 +107,8 @@ public sealed class MainWindow : Window, IShell
         PreviewKeyDown += OnKey;
         PreviewMouseMove += OnMouseMoved;
         cursorTimer.Tick += (_, _) => { cursorTimer.Stop(); if (Theater && playerLayer.Visibility != Visibility.Visible) Mouse.OverrideCursor = Cursors.None; };
-        if (settings.Theater) Loaded += (_, _) => ApplyTheater(true);
+        // last time was theater: the choice screen opens full screen, readable from the couch
+        if (settings.Theater) Loaded += (_, _) => SetFullscreen(true);
         MouseUp += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) GoBack(); };
         Closing += (_, _) => mpv?.Stop();
     }
@@ -408,7 +412,6 @@ public sealed class MainWindow : Window, IShell
             nav.Children.Add(b);
         }
         navFooter.Children.Clear();
-        navFooter.Children.Add(NavButton("theater", Theater ? "\uE73F" : "\uE740", Theater ? "Desktop mode" : "Theater mode", () => ApplyTheater(!Theater)));
         navFooter.Children.Add(NavButton("libraries", "\uE70F", "Edit libraries", () => GoTo("libraries", () => new LibrariesPage(this, RebuildNav))));
         navFooter.Children.Add(NavButton("refresh", IcoRefresh, "Refresh", async () => await Reload(goHome: currentKey == "home")));
         if (open)
@@ -689,6 +692,7 @@ public sealed class MainWindow : Window, IShell
 
     void OnKey(object sender, KeyEventArgs e)
     {
+        if (launch != null) { LogKey(e); launch.Key(e); return; }
         if (playerLayer.Visibility == Visibility.Visible) return;   // mpv has its own keys
         if (e.Key == Key.T && Keyboard.Modifiers == ModifierKeys.Control) { ApplyTheater(!Theater); e.Handled = true; return; }
         if (Theater)
@@ -702,6 +706,21 @@ public sealed class MainWindow : Window, IShell
     }
 
     // ---------------------------------------------------------------- theater mode
+
+    LaunchScreen? launch;
+
+    /// <summary>Picked on the first screen: go into that mode and fade the screen out.</summary>
+    void Launch(bool theater)
+    {
+        var screen = launch;
+        launch = null;
+        ApplyTheater(theater);
+        if (screen == null) return;
+        screen.IsHitTestVisible = false;
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(260));
+        fade.Completed += (_, _) => root.Children.Remove(screen);
+        screen.BeginAnimation(OpacityProperty, fade);
+    }
 
     const double TheaterScale = 1.25;   // type and cards sized for across the room
     readonly System.Windows.Threading.DispatcherTimer cursorTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
