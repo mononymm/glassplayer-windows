@@ -3,9 +3,9 @@
 > **Personal project — not made for public use.** Written for one PC and one Plex setup; it may not
 > work on yours, and there's no support. Windows only.
 
-The playback interface used by Glass for Windows, as a standalone mpv script: floating glass controls,
-a library page when no video is open, Plex titles/posters/resume points, an upscaling switch, and an
-optional sync that sends your progress back to Plex.
+The playback interface used by Glass for Windows, as a standalone mpv script: controls on a soft
+shadow at the bottom of the video, Plex titles and resume points, an upscaling switch, and an optional
+sync that sends your progress back to Plex. (Browsing your library is done in the Glass app.)
 
 > **First playback may freeze briefly.** The first time you play something (and the first time after
 > switching upscaling modes or updating your graphics driver), mpv compiles its shaders for your GPU.
@@ -21,11 +21,10 @@ optional sync that sends your progress back to Plex.
    - optionally `mpv.conf.example` → rename to `mpv.conf`, and `input.conf.example` → `input.conf`
      (merge them into yours if you already have them). `osc=no` is required either way.
 3. Optional: install the [Inter](https://rsms.me/inter/) font.
-4. Open a video in mpv. Move the mouse to see the controls; with no video open you get the library page.
+4. Open a video in mpv. Move the mouse to see the controls.
 
 ## Set it up for your PC (edit `glass.conf`)
 
-- **Library page:** set `library_folders` to your video folders (see the example in the file).
 - **Plex:** set `plex_db` to Plex's database, replacing `YOUR-USER` with the Windows account that runs
   Plex. If you run mpv from a *different* Windows account, give that account read access:
   `icacls "C:\Users\YOUR-USER\AppData\Local\Plex Media Server" /grant OTHER-USER:(OI)(CI)RX /T`

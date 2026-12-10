@@ -576,7 +576,7 @@ media_info = function()
     local size, dur = P["file-size"], P.duration
     if size and dur and dur > 0 then
         local bps = size * 8 / dur
-        add(bps >= 1e6 and string.format("%.1f Mbps", bps / 1e6) or string.format("%d kbps", math.floor(bps / 1e3 + 0.5)), 1)
+        add(bps >= 1e6 and string.format("%.1f Mbps", bps / 1e6) or string.format("%d kbps", math.floor(bps / 1e3 + 0.5)), 3.5)
     end
     local at = selected_track("audio")
     if at and at.codec then
@@ -619,11 +619,21 @@ local function render_controls(now, dt, a, cw)
         end
     end
 
-    -- floating control panel
-    local px1, px2 = 16 * S, cw - 16 * S
-    local py1, py2 = H - 104 * S + lift, H - 16 * S + lift
-    I.glass_light(px1, py1, px2 - px1, py2 - py1, 24 * S, a)
-    if a > 0.2 then add_hit(px1, py1, px2, py2, nil) end
+    -- no panel: a shadow rises from the bottom edge (as on YouTube) and the controls sit on it
+    do
+        local top, n = H - 230 * S, 40
+        local hgt = (H - top) / n
+        for i = 0, n - 1 do
+            local t = (i + 0.5) / n
+            fill("000000", 0.86 * (t ^ 1.6) * a, box(0, top + i * hgt, cw, top + (i + 1) * hgt + 1))
+        end
+    end
+    local side = 24 * S                         -- left and right margin of the bar
+    local cy_row = H - 34 * S + lift            -- the buttons row
+    local sy = cy_row - 36 * S                  -- the bar, full width, just above it
+    local py1 = sy - 25 * S                     -- top of the controls (title, tooltips and menus sit above it)
+    local px1, px2 = side - 28 * S, cw - side + 28 * S   -- so the outer buttons line up with the bar's ends
+    if a > 0.2 then add_hit(0, sy - 16 * S, cw, H, nil) end
 
     -- seek bar
     local dur = P.duration
@@ -631,11 +641,8 @@ local function render_controls(now, dt, a, cw)
     -- "current / total" as one line of text (one colour change), so the spacing is always right
     local tpos_s = fmt_time(pos)
     local ttot_s = "  /  " .. (dur and fmt_time(dur) or "--:--")
-    local tw_all = text_width(tpos_s .. ttot_s, 12.5 * S, 600)
-    local sy = py1 + 25 * S
-    local sx1, sx2 = px1 + 22 * S + tw_all + 16 * S, px2 - 22 * S
-    out[#out + 1] = string.format("{\\an4\\pos(%s,%s)\\fn%s\\fs%s\\b600\\bord0\\shad0\\blur0%s}%s{\\b500%s}%s",
-        f(px1 + 22 * S), f(sy), opts.font, f(12.5 * S), col(opts.text, 0.95 * a), esc(tpos_s), col(opts.muted, a), esc(ttot_s))
+    local tw_all = text_width(tpos_s .. ttot_s, 13 * S, 600)
+    local sx1, sx2 = side, cw - side
     seek_geom.x1, seek_geom.x2 = sx1, sx2
     local seek_over = inside(sx1 - 8 * S, sy - 14 * S, sx2 + 8 * S, sy + 14 * S)
     anim.seek = step(anim.seek, (seek_over or dragging == "seek") and 1 or 0, dt, 120)
@@ -703,7 +710,7 @@ local function render_controls(now, dt, a, cw)
     end
 
     -- buttons row
-    local cy = py1 + 63 * S
+    local cy = cy_row
     local has_ch = #(P["chapter-list"] or {}) > 0
     local mid = (px1 + px2) / 2
     -- narrow windows: drop the least important controls until the three groups no longer collide
@@ -716,7 +723,7 @@ local function render_controls(now, dt, a, cw)
             local vix = show.vol and (xr - 142 * S) or xr
             local right_edge = show.knob and (vix - 168 * S) or (vix - 18 * S)
             local half = show.skip and 118 * S or (show.chap and 70 * S or 23 * S)
-            local left_edge = show.ep and (px1 + 138 * S) or (px1 + 54 * S)
+            local left_edge = (show.ep and (px1 + 138 * S) or (px1 + 54 * S)) + 4 * S + tw_all
             return (mid - half - gap) >= left_edge and right_edge >= (mid + half + gap)
         end
         for _, k in ipairs({ "knob", "vol", "skip", "ep", "chap" }) do
@@ -779,11 +786,15 @@ local function render_controls(now, dt, a, cw)
         end
         draw_button("stop", stop_x, cy, I.stop(stop_x, cy, S), a, dt, function() mp.commandv("stop") end,
             false, { label = "Stop and go to Library" })
+        -- "current / total" beside the left buttons, as YouTube does
+        local tx = (show.ep and (px1 + 120 * S) or stop_x) + 22 * S
+        out[#out + 1] = string.format("{\\an4\\pos(%s,%s)\\fn%s\\fs%s\\b600\\bord%s\\3c&H000000&\\3a&HC0&\\shad0\\blur%s%s}%s{\\b500%s}%s",
+            f(tx), f(cy), opts.font, f(13 * S), f(2 * S), f(3 * S), col(opts.text, 0.95 * a), esc(tpos_s), col(opts.muted, a), esc(ttot_s))
     end
     do
-        local ty2 = py1 - 18 * S                      -- subtitle line baseline area
+        local ty2 = sy - 16 * S                       -- subtitle line baseline area
         local ty1 = subtitle and (ty2 - 20 * S) or (ty2 - 4 * S)
-        local tx = px1 + 10 * S
+        local tx = side
         -- format info on the right; least important parts drop out first when space is short
         local parts = media_info()
         local function compose()
@@ -792,7 +803,7 @@ local function render_controls(now, dt, a, cw)
             return table.concat(list, "  ·  ")
         end
         local twidth = math.max(text_width(title, 22 * S, 700), subtitle and text_width(subtitle, 13.5 * S, 500) or 0)
-        local avail = (px2 - 10 * S) - (tx + math.min(twidth, (px2 - px1) * 0.55)) - 30 * S
+        local avail = ((cw - side)) - (tx + math.min(twidth, (px2 - px1) * 0.55)) - 30 * S
         local info = compose()
         while #parts > 0 and text_width(info, 12 * S, 600) > avail do
             local lowest, li = 99, 1
@@ -800,10 +811,10 @@ local function render_controls(now, dt, a, cw)
             table.remove(parts, li)
             info = compose()
         end
-        local tclip = clipr(0, 0, px2 - 10 * S - (info ~= "" and (text_width(info, 12 * S, 600) + 30 * S) or 0), H)
+        local tclip = clipr(0, 0, (cw - side) - (info ~= "" and (text_width(info, 12 * S, 600) + 30 * S) or 0), H)
         if title ~= "" then I.shadow_text(tx, ty1, 1, 22 * S, opts.text, a, title, 700, tclip) end
         if subtitle then I.shadow_text(tx, ty2, 1, 13.5 * S, opts.text, 0.85 * a, subtitle, 500, tclip) end
-        if info ~= "" then I.shadow_text(px2 - 10 * S, ty2, 3, 12 * S, opts.text, 0.72 * a, info, 600) end
+        if info ~= "" then I.shadow_text((cw - side), ty2, 3, 12 * S, opts.text, 0.72 * a, info, 600) end
         -- current time and when this ends, above the format info (accounts for playback speed)
         do
             local now_s = os.time()
@@ -811,7 +822,7 @@ local function render_controls(now, dt, a, cw)
             local speed = mp.get_property_number("speed", 1) or 1
             local clock = os.date("%I:%M %p", now_s):gsub("^0", "")
             if left > 0 then clock = clock .. "  ·  ends " .. os.date("%I:%M %p", now_s + math.floor(left / speed)):gsub("^0", "") end
-            I.shadow_text(px2 - 10 * S, ty2 - (info ~= "" and 18 or 0) * S, 3, 12.5 * S, opts.text, 0.88 * a, clock, 600)
+            I.shadow_text((cw - side), ty2 - (info ~= "" and 18 or 0) * S, 3, 12.5 * S, opts.text, 0.88 * a, clock, 600)
         end
     end
 
@@ -1130,46 +1141,12 @@ local function render_flash(now, cw)
     shapes(col("FFFFFF", o), flash.icon == "play" and I.play(cx + 0.67 * u, cy, u) or I.pause(cx, cy, u))
 end
 
--- ---------------------------------------------------------------- library (idle home screen)
+-- ---------------------------------------------------------------- files, history and Plex (the library screen itself is in the Glass app)
 local IS_WIN = package.config:sub(1, 1) == "\\"
 local MEDIA_EXT = {}
 for e in ("mkv mp4 avi mov webm m4v wmv flv ts m2ts mts mpg mpeg vob 3gp ogv divx rmvb"):gmatch("%S+") do MEDIA_EXT[e] = true end
 
 local lib = { cache = {}, cur = nil, stack = {}, scroll = 0, max_scroll = 0, open_anim = {} }
-lib.search = { text = "", focus = false, cache_key = nil, cache = nil }
-local SEARCH_KEYS = { "glass-search-type", "glass-search-bs", "glass-search-esc", "glass-search-enter", "glass-search-clear" }
-function lib.search_focus(on)
-    local sr = lib.search
-    if on == sr.focus then return end
-    sr.focus = on
-    if on then
-        mp.add_forced_key_binding("any_unicode", SEARCH_KEYS[1], function(e)
-            if e.event == "down" or e.event == "repeat" or e.event == "press" then
-                if e.key_text and e.key_text ~= "" then sr.text = sr.text .. e.key_text; lib.scroll = 0; request() end
-            end
-        end, { complex = true, repeatable = true })
-        mp.add_forced_key_binding("BS", SEARCH_KEYS[2], function()
-            sr.text = sr.text:gsub("[%z\1-\127\194-\244][\128-\191]*$", ""); request()
-        end, { repeatable = true })
-        mp.add_forced_key_binding("ESC", SEARCH_KEYS[3], function()
-            if sr.text ~= "" then sr.text = "" else lib.search_focus(false) end
-            request()
-        end)
-        mp.add_forced_key_binding("ENTER", SEARCH_KEYS[4], function() lib.search_focus(false); request() end)
-        mp.add_forced_key_binding("ctrl+BS", SEARCH_KEYS[5], function() sr.text = ""; request() end)
-    else
-        for _, k in ipairs(SEARCH_KEYS) do mp.remove_key_binding(k) end
-    end
-end
-function lib.scroll_drag()
-    local sb = lib.sb
-    if not sb or lib.max_scroll <= 0 then return end
-    local frac = clamp((mouse.y - (lib.sb_grab or sb.sh / 2) - sb.top) / math.max(1, sb.view - sb.sh), 0, 1)
-    lib.scroll = frac * lib.max_scroll
-    lib.target = lib.scroll
-    lib.last_scroll_t = mp.get_time()
-    lib.prev = lib.scroll
-end
 local collapsed = {}
 local sec_order = {}
 local saved_volume = nil
@@ -2099,800 +2076,6 @@ local function open_context(ctx)
     end
 end
 
--- ---------------------------------------------------------------- posters from Plex's own files
--- Plex keeps artwork in "<Plex data>\Metadata\<Movies|TV Shows>\<h>\<ash>.bundle\...". Each image is
--- converted once by mpv into a raw, rounded-corner bitmap (cached), then shown with overlay-add.
-local poster
-local file_art, dir_art, poster_bitmap, poster_show, posters_apply, poster_status, dir_plex_name
-do
-poster = { resolved = {}, ready = {}, queue = {}, queued = {}, busy = 0, dir_art = {}, dir_sig = nil,
-    stats = { ready = 0, failed = 0, missing = 0, err = nil } }
-local POSTER_W, POSTER_H, STILL_W, STILL_H = 240, 360, 400, 225
-local poster_cache_dir = mp.command_native({ "expand-path", "~~/cache/glass-posters" })
-
-local function plex_root() return opts.plex_db:match("^(.*)[/\\]Plug%-in Support[/\\]") end
-local function bundle(folder, h)
-    local root = plex_root()
-    if not root or not h or #h < 2 then return nil end
-    return root .. "/Metadata/" .. folder .. "/" .. h:sub(1, 1) .. "/" .. h:sub(2) .. ".bundle"
-end
--- every place Plex may have stored a given artwork URL
-local function art_candidates(url, folder, own_hash, show_hash, sidx, eidx)
-    local list = {}
-    local scheme, rest = (url or ""):match("^(%a+)://(.+)$")
-    if not scheme then return list end
-    local function add(p) if p then list[#list + 1] = p end end
-    if scheme == "upload" then
-        local b = bundle(folder, own_hash); if b then add(b .. "/Uploads/" .. rest) end
-        local sb = bundle(folder, show_hash); if sb then add(sb .. "/Uploads/" .. rest) end
-    elseif scheme == "metadata" then
-        local b = bundle(folder, own_hash); if b then add(b .. "/Contents/_combined/" .. rest) end
-        local sb = bundle(folder, show_hash)
-        if sb and sidx then
-            add(sb .. "/Contents/_combined/seasons/" .. sidx .. "/" .. (eidx and ("episodes/" .. eidx .. "/") or "") .. rest)
-        end
-    elseif scheme == "media" then
-        local root = plex_root(); if root then add(root .. "/Media/localhost/" .. rest) end
-    end
-    return list
-end
-local function resolve_art(key, url, folder, own_hash, show_hash, sidx, eidx)
-    if poster.resolved[key] ~= nil then return poster.resolved[key] or nil end
-    local found = false
-    for _, c in ipairs(art_candidates(url, folder, own_hash, show_hash, sidx, eidx)) do
-        if utils.file_info(c) then found = c; break end
-    end
-    if not found and url and url ~= "" then
-        poster.stats.missing = poster.stats.missing + 1
-        poster.stats.miss_example = poster.stats.miss_example or (art_candidates(url, folder, own_hash, show_hash, sidx, eidx)[1] or url)
-        require("mp.msg").warn("glass: no poster file found for " .. url .. " (looked in " .. tostring(art_candidates(url, folder, own_hash, show_hash, sidx, eidx)[1]) .. ")")
-    end
-    poster.resolved[key] = found
-    return found or nil
-end
-
--- artwork for a file: a movie's poster, an episode's show poster, or (still = true) the episode's own still
-file_art = function(path, still)
-    local px = plex_get(path)
-    if not px then return nil end
-    if px.kind == "movie" then
-        return resolve_art("m" .. px.hash, px.thumb, "Movies", px.hash)
-    end
-    if still then
-        return resolve_art("e" .. px.hash, px.thumb, "TV Shows", px.hash, px.sh_hash, px.season, px.ep)
-    end
-    return resolve_art("sh" .. px.sh_hash, px.sh_thumb, "TV Shows", px.sh_hash)
-end
-
--- artwork for a folder: a show's poster, a season's poster, or the poster of the one movie inside it
-local function build_dir_art()
-    if poster.dir_sig == plex.sig then return end
-    poster.dir_sig = plex.sig
-    poster.dir_art = {}
-    for _, e in pairs(plex.items) do
-        local dir = parent_dir(e.path)
-        if dir then
-            if e.kind == "episode" then
-                local sdir, show = dir, nil
-                if season_number(basename(dir)) then show = parent_dir(dir) end
-                if show then poster.dir_art[norm_path(show)] = poster.dir_art[norm_path(show)] or { show = e } end
-                poster.dir_art[norm_path(sdir)] = poster.dir_art[norm_path(sdir)] or { season = e }
-            elseif e.kind == "movie" then
-                local k = norm_path(dir)
-                if not poster.dir_art[k] then poster.dir_art[k] = { movie = e } end
-            end
-        end
-    end
-end
-dir_art = function(paths)
-    build_dir_art()
-    for _, p in ipairs(paths) do
-        local d = poster.dir_art[norm_path(p)]
-        if d then
-            if d.movie then return resolve_art("m" .. d.movie.hash, d.movie.thumb, "Movies", d.movie.hash) end
-            local e = d.show or d.season
-            if d.season then
-                local sp = resolve_art("se" .. e.s_hash, e.s_thumb, "TV Shows", e.s_hash, e.sh_hash, e.season)
-                if sp then return sp end
-            end
-            return resolve_art("sh" .. e.sh_hash, e.sh_thumb, "TV Shows", e.sh_hash)
-        end
-    end
-end
-
-local function str_hash(s_)
-    local h1, h2 = 5381, 52711
-    for i = 1, #s_ do
-        local c = s_:byte(i)
-        h1 = (h1 * 33 + c) % 4294967296
-        h2 = (h2 * 31 + c) % 4294967296
-    end
-    return string.format("%08x%08x", h1, h2)
-end
-local function rounded_graph(w, h, r)
-    local cov = string.format("clip(%d-hypot(max(0,abs(X+0.5-W/2)-(W/2-%d)),max(0,abs(Y+0.5-H/2)-(H/2-%d)))+0.5,0,1)", r, r, r)
-    return string.format("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,format=rgba,", w, h, w, h) ..
-        string.format("geq=r='r(X,Y)*%s':g='g(X,Y)*%s':b='b(X,Y)*%s':a='255*%s',format=bgra", cov, cov, cov, cov)
-end
-local function poster_pump()
-    while poster.busy < 4 and #poster.queue > 0 do
-        local job = table.remove(poster.queue, 1)
-        poster.busy = poster.busy + 1
-        mp.command_native_async({ name = "subprocess", playback_only = false, capture_stdout = true, capture_stderr = true,
-            args = { "mpv", "--no-config", "--really-quiet", "--no-audio", "--frames=1",
-                "--vf=lavfi=[" .. rounded_graph(job.w, job.h, job.r) .. "]",
-                "--of=rawvideo", "--ovc=rawvideo", "--o=" .. job.out, job.src } }, function(ok, res)
-            poster.busy = poster.busy - 1
-            local info = utils.file_info(job.out)
-            -- judge by the output itself: mpv may exit non-zero even when the picture was written correctly
-            if info and info.size == job.w * job.h * 4 then
-                poster.ready[job.key] = { file = job.out, w = job.w, h = job.h }
-                poster.stats.ready = poster.stats.ready + 1
-            else
-                poster.ready[job.key] = false
-                poster.stats.failed = poster.stats.failed + 1
-                local why = res and ((res.stderr ~= "" and res.stderr) or res.error_string) or "unknown"
-                poster.stats.err = tostring(why):gsub("[\r\n]+", " "):sub(1, 100)
-                require("mp.msg").warn("glass: poster conversion failed for " .. job.src .. ": " .. tostring(why))
-            end
-            request()
-            poster_pump()
-        end)
-    end
-end
--- returns a ready bitmap {file, w, h} or nil (and starts converting it in the background)
-poster_bitmap = function(src, still)
-    if not src then return nil end
-    local w, h, r = POSTER_W, POSTER_H, 18
-    if still then w, h, r = STILL_W, STILL_H, 20 end
-    local key = src .. "|" .. w .. "x" .. h
-    local rd = poster.ready[key]
-    if rd ~= nil then return rd or nil end
-    local out = utils.join_path(poster_cache_dir, str_hash(key) .. ".bgra")
-    local info = utils.file_info(out)
-    if info and info.size == w * h * 4 then
-        poster.ready[key] = { file = out, w = w, h = h }
-        poster.stats.ready = poster.stats.ready + 1
-        return poster.ready[key]
-    end
-    if not poster.queued[key] then
-        poster.queued[key] = true
-        if not utils.file_info(poster_cache_dir) then
-            mp.command_native({ name = "subprocess", playback_only = false, capture_stdout = true, capture_stderr = true,
-                args = { "cmd", "/c", "mkdir", (poster_cache_dir:gsub("/", "\\")) } })
-        end
-        poster.queue[#poster.queue + 1] = { key = key, src = src, out = out, w = w, h = h, r = r }
-        poster_pump()
-    end
-    return nil
-end
-
-dir_plex_name = function(paths)
-    build_dir_art()
-    for _, p in ipairs(paths) do
-        local d = poster.dir_art[norm_path(p)]
-        if d then
-            if d.show and d.show.show then
-                return d.show.show .. (d.show.sh_year and (" (" .. d.show.sh_year .. ")") or "")
-            elseif d.movie and d.movie.title ~= "" then
-                return d.movie.title .. (d.movie.year and (" (" .. d.movie.year .. ")") or "")
-            end
-            return nil -- season folders keep their own names
-        end
-    end
-end
-poster_status = function()
-    local st = poster.stats
-    local parts = { st.ready .. " posters" }
-    if #poster.queue + poster.busy > 0 then parts[#parts + 1] = (#poster.queue + poster.busy) .. " converting" end
-    if st.missing > 0 then parts[#parts + 1] = st.missing .. " not found" end
-    if st.failed > 0 then parts[#parts + 1] = st.failed .. " failed" .. (st.err and (" (" .. st.err .. ")") or "") end
-    return table.concat(parts, ", ")
-end
--- overlay slots: cards register what they want shown each frame; changes are sent after drawing
-local poster_frame, poster_shown = {}, {}
-poster_show = function(bmp, x, y, w, h)
-    if #poster_frame >= 64 then return end
-    -- show only the part that is on screen: crop the bitmap with an offset instead of hiding it
-    local vx1, vy1 = math.max(x, 0), math.max(y, 0)
-    local vx2, vy2 = math.min(x + w, W), math.min(y + h, H)
-    if vx2 - vx1 < 1 or vy2 - vy1 < 1 then return end
-    local sx, sy = bmp.w / w, bmp.h / h
-    local cx = clamp(math.floor((vx1 - x) * sx), 0, bmp.w - 1)
-    local cy = clamp(math.floor((vy1 - y) * sy), 0, bmp.h - 1)
-    local cw = clamp(math.floor((vx2 - vx1) * sx + 0.5), 1, bmp.w - cx)
-    local ch = clamp(math.floor((vy2 - vy1) * sy + 0.5), 1, bmp.h - cy)
-    poster_frame[#poster_frame + 1] = {
-        file = bmp.file, off = (cy * bmp.w + cx) * 4, sw = cw, sh = ch, stride = bmp.w * 4,
-        x = math.floor(vx1 + 0.5), y = math.floor(vy1 + 0.5),
-        w = math.max(1, math.floor(vx2 - vx1 + 0.5)), h = math.max(1, math.floor(vy2 - vy1 + 0.5)),
-    }
-end
-posters_apply = function(block_x)
-    for i = 1, 64 do
-        local want = poster_frame[i]
-        if want and block_x and want.x + want.w > block_x then want = nil end
-        local have = poster_shown[i]
-        if want then
-            if not have or have.file ~= want.file or have.off ~= want.off or have.sw ~= want.sw or have.sh ~= want.sh
-                or have.x ~= want.x or have.y ~= want.y or have.w ~= want.w or have.h ~= want.h then
-                mp.commandv("overlay-add", tostring(i - 1), tostring(want.x), tostring(want.y), want.file, tostring(want.off), "bgra",
-                    tostring(want.sw), tostring(want.sh), tostring(want.stride), tostring(want.w), tostring(want.h))
-                poster_shown[i] = want
-            end
-        elseif have then
-            mp.commandv("overlay-remove", tostring(i - 1))
-            poster_shown[i] = nil
-        end
-    end
-    poster_frame = {}
-end
-
-end
-
--- card layout: artwork on top (nothing drawn over it, since posters sit above the interface),
--- then a thin progress bar, the title (two lines), a detail line, and for Recent a link to the season
-local function card_height(cw_, portrait, recent)
-    local artw = cw_ - 16 * S
-    local arth = portrait and artw * 1.5 or artw * 9 / 16
-    return 8 * S + arth + 88 * S + (recent and 20 * S or 0)
-end
-
-local function render_card(item, x, y, cw_, ch_, a, dt, siblings, kind, portrait)
-    local id = (kind or "f") .. item.path
-    local over = inside(x, y, x + cw_, y + ch_)
-    local h = hover_anim(id, over, dt)
-    local lift = 4 * S * h
-    y = y - lift
-    local artw = cw_ - 16 * S
-    local arth = portrait and artw * 1.5 or artw * 9 / 16
-    if h > 0 then glow(opts.accent, 0.35 * h * a, rrect(x, y, cw_, ch_, 18 * S), 14 * S) end
-    glass(x, y, cw_, ch_, 18 * S, a, true)
-    local ax, ay = x + 8 * S, y + 8 * S
-    local title = item.name or item.title or basename(item.path)
-    local alt -- second name shown in small text under the title
-    if item.dir then title = dir_plex_name(item.paths or { item.path }) or title end
-    local px = (not item.dir) and plex_get(item.path) or nil
-    if px and px.title ~= "" then
-        if px.kind == "episode" then
-            title = px.title
-            alt = (px.show or "") .. ((px.season and px.ep) and string.format("  ·  S%02dE%02d", px.season, px.ep) or "")
-        else
-            title = px.title .. (px.year and (" (" .. px.year .. ")") or "")
-            alt = item.name or strip_ext(basename(item.path))
-        end
-    elseif not item.dir then
-        local fname = item.name or strip_ext(basename(item.path))
-        local mt = meta_title(item.path)
-        if mt then
-            title, alt = mt, fname
-        else
-            title = fname
-            alt = episode_title(item.path)
-        end
-    end
-
-    -- artwork: a Plex poster/still if there is one, otherwise the generated art or folder icon
-    local src
-    if item.dir then src = dir_art(item.paths or { item.path })
-    else src = file_art(item.path, not portrait) end
-    local bmp = poster_bitmap(src, not portrait)
-    if lib.moving then bmp = nil end -- pictures are reloaded on every move, so skip them mid-scroll
-    if item.dir and not bmp and not (lib.moving and src) then
-        fill("FFFFFF", (0.05 + 0.04 * h) * a, rrect(ax, ay, artw, arth, 12 * S))
-        shapes(col(opts.text, (0.7 + 0.3 * h) * a), folder_icon(ax + artw / 2, ay + arth / 2, 1.4 * S))
-    elseif not bmp then
-        art(ax, ay, artw, arth, 12 * S, title, a, h)
-        if h > 0 and not lib.moving then
-            local cx, cy = ax + artw / 2, ay + arth / 2
-            glass(cx - 26 * S, cy - 26 * S, 52 * S, 52 * S, 26 * S, h * a)
-            shapes(col("FFFFFF", h * a), I.play(cx + 2.5 * S, cy, 1.4 * S))
-        end
-    else
-        fill("000000", 0.6 * a, rrect(ax, ay, artw, arth, 12 * S)) -- backing while the picture loads
-        if a > 0.95 then poster_show(bmp, ax, ay, artw, arth) end
-    end
-
-    -- progress just under the artwork
-    if not item.dir then
-        local hist = pos_get(item.path)
-        local pos, dur = (hist and hist.pos) or item.pos, (hist and hist.dur) or item.dur
-        if pos and dur and dur > 0 and pos > 0 and not (hist and hist.done) then
-            local bx1, bx2, by = ax + 2 * S, ax + artw - 2 * S, ay + arth + 6 * S
-            fill("FFFFFF", 0.14 * a, rrect(bx1, by - 1.5 * S, bx2 - bx1, 3 * S, 1.5 * S))
-            glow(opts.accent, 0.55 * a, rrect(bx1, by - 1.5 * S, (bx2 - bx1) * clamp(pos / dur, 0, 1), 3 * S, 1.5 * S), 5 * S)
-            fill(opts.accent, a, rrect(bx1, by - 1.5 * S, (bx2 - bx1) * clamp(pos / dur, 0, 1), 3 * S, 1.5 * S))
-        end
-    end
-
-    local ty = ay + arth + 24 * S
-    local tmax = cw_ - 28 * S
-    local tc = col("FFFFFF", (0.9 + 0.1 * h) * a)
-    local l1, rest, short2, overflow = wrap2(title, tmax, 15 * S, 600)
-    text(x + 14 * S, ty, 4, 15 * S, tc, l1, 600, clipr(x, y, x + 14 * S + tmax, y + ch_))
-    if rest then
-        if overflow and over then
-            marquee(id, x + 14 * S, ty + 19 * S, 15 * S, tc, rest, 600, tmax, ty + 8 * S, ty + 30 * S, true)
-        else
-            text(x + 14 * S, ty + 19 * S, 4, 15 * S, tc, short2, 600, clipr(x, y, x + 14 * S + tmax, y + ch_))
-        end
-    end
-    local sub
-    local is_recent = kind == "recent"
-    if item.dir then sub = (title ~= item.name) and ("Folder  ·  " .. item.name) or "Folder"
-    elseif is_recent then
-        local pr = pos_get(item.path) or item
-        if item.upnext and not (pr.pos and pr.pos > 0) then sub = "Up next"
-        elseif pr.done then sub = "Watched"
-        elseif pr.pos and (pr.dur or item.dur) and (pr.dur or item.dur) > 0 then
-            sub = math.max(1, math.floor(((pr.dur or item.dur) - pr.pos) / 60 + 0.5)) .. " min left"
-        else sub = is_url(item.path) and "Stream" or "Recently played" end
-    else sub = alt and ((item.ext or "") .. "  ·  " .. alt) or item.ext end
-    local sub_max = cw_ - 28 * S - ((is_recent and over) and 26 * S or 0)
-    if sub then text(x + 14 * S, ty + 40 * S, 4, 12 * S, col(opts.muted, a), sub, 500, clipr(x, y, x + 14 * S + sub_max, y + ch_)) end
-
-    -- Recent: link to the show/season folder, and a remove button
-    local ctx = is_recent and file_context(item.path) or nil
-    local link
-    if ctx then
-        -- Plex's show name for the link when Plex knows this episode
-        local pe = plex_get(item.path)
-        if pe and pe.kind == "episode" and pe.show then
-            ctx = { root = ctx.root, segs = ctx.segs,
-                label = pe.show .. (pe.sh_year and (" (" .. pe.sh_year .. ")") or "") .. "  ·  " .. ctx.segs[#ctx.segs] }
-        end
-    end
-    if ctx then
-        local ly = ty + 60 * S
-        local lw = math.min(text_width(ctx.label, 12 * S, 600), cw_ - 28 * S)
-        local lo = inside(x + 10 * S, ly - 10 * S, x + 18 * S + lw, ly + 10 * S)
-        local lh = hover_anim("ctx" .. item.path, lo, dt)
-        if lh > 0 and opts.glow then
-            out[#out + 1] = string.format("{\\an4\\pos(%s,%s)\\fn%s\\fs%s\\b600\\bord0\\shad0\\blur%s%s}%s", f(x + 14 * S), f(ly),
-                opts.font, f(12 * S), f(5 * S), col(opts.accent, 0.8 * lh * a), esc(ctx.label))
-        end
-        marquee("ctxl" .. item.path, x + 14 * S, ly, 12 * S, col(lh > 0.5 and opts.accent or opts.text, (0.75 + 0.25 * lh) * a),
-            ctx.label, 600, cw_ - 28 * S, ly - 10 * S, ly + 10 * S, lo)
-        link = { x + 10 * S, ly - 10 * S, x + 18 * S + lw, ly + 10 * S }
-    end
-    local rmx, rmy = x + cw_ - 22 * S, ty + 40 * S
-    if is_recent and over then
-        local xo = inside(rmx - 11 * S, rmy - 11 * S, rmx + 11 * S, rmy + 11 * S)
-        fill("FFFFFF", (xo and 0.14 or 0.07) * a, circle(rmx, rmy, 11 * S))
-        local c1, c2 = I.close(rmx, rmy, 0.65 * S)
-        shapes(col(xo and opts.accent or opts.text, a), c1); shapes(col(xo and opts.accent or opts.text, a), c2)
-    end
-    add_hit(x, y, x + cw_, y + ch_, function()
-        if item.dir then table.insert(lib.stack, { view = lib.cur or false, scroll = lib.scroll }); lib.cur = { name = title, paths = item.paths or { item.path } }; lib.scroll = 0
-        else play_file(item.path) end
-        request()
-    end)
-    if is_recent and over then
-        add_hit(rmx - 11 * S, rmy - 11 * S, rmx + 11 * S, rmy + 11 * S, function()
-            local i = history_find(item.src or item.path)
-            if i then table.remove(history, i); save_history() end
-            request()
-        end)
-    end
-    if link then
-        add_hit(link[1], link[2], link[3], link[4], function()
-            open_context(ctx)
-            request()
-        end)
-    end
-end
-
-function lib.search_results()
-    local sr = lib.search
-    local key = sr.text:lower() .. "|" .. tostring(plex.sig)
-    if sr.cache_key == key then return sr.cache end
-    local words = {}
-    for w in sr.text:lower():gmatch("%S+") do words[#words + 1] = w end
-    local function hit(hay)
-        hay = hay:lower()
-        for _, w in ipairs(words) do if not hay:find(w, 1, true) then return false end end
-        return true
-    end
-    local shows, movies, eps, other = {}, {}, {}, {}
-    local seen_show, seen_path = {}, {}
-    for _, e in pairs(plex.items) do
-        if e.kind == "episode" then
-            local dir = parent_dir(e.path)
-            local showdir = dir and season_number(basename(dir)) and parent_dir(dir) or dir
-            if showdir and e.show and hit(e.show) and not seen_show[norm_path(showdir)] then
-                seen_show[norm_path(showdir)] = true
-                shows[#shows + 1] = { dir = true, name = e.show, path = showdir, paths = { showdir } }
-            end
-            if hit(e.title .. " " .. string.format("s%02de%02d", e.season or 0, e.ep or 0)) and #eps < 60 then
-                eps[#eps + 1] = { path = e.path, name = strip_ext(basename(e.path)), ext = (e.path:match("%.([^%.]+)$") or ""):upper() }
-            end
-            seen_path[norm_path(e.path)] = true
-        elseif e.kind == "movie" then
-            seen_path[norm_path(e.path)] = true
-            if hit(e.title .. " " .. tostring(e.year or "") .. " " .. basename(e.path)) then
-                movies[#movies + 1] = { path = e.path, name = strip_ext(basename(e.path)), ext = (e.path:match("%.([^%.]+)$") or ""):upper() }
-            end
-        end
-    end
-    -- folders and files in the library sections that Plex doesn't cover
-    for _, root in ipairs(lib_roots()) do
-        local d = scan_multi(root.paths)
-        for _, e in ipairs(d.dirs) do
-            if hit(e.name) and not seen_show[norm_path(e.path)] then other[#other + 1] = e end
-        end
-        for _, e in ipairs(d.files) do
-            if not seen_path[norm_path(e.path)] and hit(e.name) then other[#other + 1] = e end
-        end
-    end
-    local function by_name(p1, p2) return natural_less(p1.name or "", p2.name or "") end
-    table.sort(shows, by_name); table.sort(movies, by_name); table.sort(other, by_name)
-    sr.cache = {
-        { title = "Shows", items = shows, rows = 2 },
-        { title = "Movies", items = movies, rows = 2, siblings = nil },
-        { title = "Episodes", items = eps, rows = 3 },
-        { title = "Folders & files", items = other, rows = 2 },
-    }
-    sr.cache_key = key
-    return sr.cache
-end
-
-local function render_library(dt)
-    -- backdrop with soft color so the glass has something to sit on
-    fill("08090C", 1, box(0, 0, W, H))
-    fill(opts.accent, 0.20, circle(W * 0.12, H * 0.05, H * 0.5), 140 * S)
-    fill("3A6BFF", 0.16, circle(W * 0.9, H * 0.95, H * 0.55), 160 * S)
-    fill("8A3AFF", 0.08, circle(W * 0.55, H * 0.45, H * 0.35), 160 * S)
-
-    local m = 48 * S
-    local gap = 22 * S
-    local cols = math.max(1, math.floor((W - 2 * m + gap) / (250 * S + gap)))
-    local cw_ = (W - 2 * m - (cols - 1) * gap) / cols
-    local ch_ = (cw_ - 16 * S) * 9 / 16 + 84 * S
-    if lib.prev ~= nil and lib.scroll ~= lib.prev then lib.target = lib.scroll end
-    lib.target = lib.target or lib.scroll
-    lib.moving = dragging == "libscroll" or math.abs(lib.target - lib.scroll) >= 0.5 or (mp.get_time() - (lib.last_scroll_t or 0)) < 0.12
-    if lib.moving then animating = true end
-    if dragging ~= "libscroll" then
-        local d = lib.target - lib.scroll
-        if math.abs(d) < 0.5 then lib.scroll = lib.target
-        else lib.scroll = lib.scroll + d * (1 - math.exp(-dt * 14)); animating = true end
-    end
-    local y = 36 * S - lib.scroll
-    local top_y = y
-
-    -- header
-    if lib.cur then
-        local bx, by = m + 18 * S, y + 30 * S
-        local o = inside(bx - 18 * S, by - 18 * S, bx + 18 * S, by + 18 * S)
-        local h = hover_anim("back", o, dt)
-        glass(bx - 18 * S, by - 18 * S, 36 * S, 36 * S, 18 * S, 1)
-        fill("FFFFFF", 0.1 * h, circle(bx, by, 18 * S))
-        shape(col(opts.text, 1), line(bx + 3 * S, by - 7 * S, bx - 4 * S, by, 2.2 * S))
-        shape(col(opts.text, 1), line(bx - 4 * S, by, bx + 3 * S, by + 7 * S, 2.2 * S))
-        add_hit(bx - 18 * S, by - 18 * S, bx + 18 * S, by + 18 * S, function()
-            local prev = table.remove(lib.stack)
-            lib.cur = prev and prev.view or nil
-            lib.scroll = prev and prev.scroll or 0
-            request()
-        end)
-        text(m + 48 * S, y + 30 * S, 4, 28 * S, col("FFFFFF", 1), lib.cur.name, 700, clipr(0, 0, W - 220 * S, H))
-    else
-        text(m, y + 26 * S, 4, 30 * S, col("FFFFFF", 1), "Library", 700)
-        text(m, y + 56 * S, 4, 13 * S, col(opts.muted, 1),
-            "Drop files anywhere to play" .. (plex.ok and ("   ·   Plex library connected   ·   " .. poster_status()) or (opts.plex_db ~= "" and ("   ·   Plex: " .. (plex.err or "not readable")) or "")), 500)
-    end
-    do -- open files button
-        local bw, bh = 132 * S, 40 * S
-        local bx, by = W - m - bw, y + 10 * S
-        local o = inside(bx, by, bx + bw, by + bh)
-        local h = hover_anim("openbtn", o, dt)
-        local p = rrect(bx, by, bw, bh, bh / 2)
-        glow(opts.accent, 0.45 + 0.4 * h, p, (8 + 6 * h) * S)
-        fill(opts.accent, 1, p)
-        fill("FFFFFF", 0.2 + 0.08 * h, rrect(bx + 4 * S, by + 2 * S, bw - 8 * S, bh * 0.42, bh * 0.2), 2 * S)
-        text(bx + bw / 2, by + bh / 2, 5, 15 * S, col("FFFFFF", 1), "Open files", 600)
-        add_hit(bx, by, bx + bw, by + bh, open_dialog)
-
-        -- search box, left of "Open files"
-        local sw = math.min(320 * S, math.max(160 * S, bx - 16 * S - (m + 260 * S)))
-        local sx = bx - 16 * S - sw
-        local sr = lib.search
-        local so = inside(sx, by, sx + sw, by + bh)
-        local shv = hover_anim("searchbox", so or sr.focus, dt)
-        local sp = rrect(sx, by, sw, bh, bh / 2)
-        if sr.focus then glow(opts.accent, 0.35, sp, 8 * S) end
-        glass(sx, by, sw, bh, bh / 2, 1, true)
-        if sr.focus then stroke(opts.accent, 0.8, 1 * S, sp) end
-        fill("FFFFFF", 0.05 * shv, sp)
-        local mx, my = sx + 22 * S, by + bh / 2 - 1 * S
-        stroke(opts.text, 0.85, 1.8 * S, circle(mx, my, 5.5 * S))
-        shape(col(opts.text, 0.85), line(mx + 4 * S, my + 4 * S, mx + 8.5 * S, my + 8.5 * S, 2 * S))
-        local tx0 = sx + 38 * S
-        local tmax_ = sw - 38 * S - (sr.text ~= "" and 34 * S or 16 * S)
-        if sr.text == "" then
-            text(tx0, by + bh / 2, 4, 14 * S, col(opts.muted, 0.9), sr.focus and "Type to search…" or "Search  (Ctrl+F)", 500)
-        else
-            local tw_ = text_width(sr.text, 14 * S, 500)
-            local off = math.max(0, tw_ - tmax_)
-            text(tx0 - off, by + bh / 2, 4, 14 * S, col("FFFFFF", 1), sr.text, 500, clipr(tx0, by, tx0 + tmax_ + 2 * S, by + bh))
-            if sr.focus then fill(opts.accent, 1, box(tx0 + tw_ - off + 2 * S, by + 11 * S, tx0 + tw_ - off + 3.5 * S, by + bh - 11 * S)) end
-            local cx2 = sx + sw - 20 * S
-            local c1, c2 = I.close(cx2, by + bh / 2, 0.7 * S)
-            local xo = inside(cx2 - 11 * S, by, cx2 + 11 * S, by + bh)
-            shapes(col(xo and opts.accent or opts.text, 1), c1); shapes(col(xo and opts.accent or opts.text, 1), c2)
-            add_hit(cx2 - 12 * S, by, cx2 + 12 * S, by + bh, function() sr.text = ""; lib.search_focus(true); request() end, { group = "search" })
-        end
-        if sr.focus and sr.text == "" then fill(opts.accent, 1, box(tx0, by + 11 * S, tx0 + 1.5 * S, by + bh - 11 * S)) end
-        add_hit(sx, by, sx + sw - (sr.text ~= "" and 26 * S or 0), by + bh, function() lib.search_focus(true); request() end, { group = "search" })
-    end
-    y = y + 100 * S
-
-    -- tall poster cards for shows/movies/Recent, wide cards for episodes and other files
-    local function wants_portrait(items, kind)
-        if kind == "recent" then return true end
-        if #items == 0 then return false end
-        for _, it in ipairs(items) do
-            if not it.dir then
-                local px = plex_get(it.path)
-                if not px or px.kind ~= "movie" then return false end
-            end
-        end
-        return true
-    end
-    local function grid_cols(items, kind)
-        local mincw = wants_portrait(items, kind) and 210 * S or 300 * S
-        return math.max(1, math.floor((W - 2 * m + gap) / (mincw + gap)))
-    end
-    local function grid(items, siblings, kind, max_rows, a)
-        local portrait = wants_portrait(items, kind)
-        local mincw = portrait and 210 * S or 300 * S
-        local gcols = math.max(1, math.floor((W - 2 * m + gap) / (mincw + gap)))
-        local gcw = (W - 2 * m - (gcols - 1) * gap) / gcols
-        local gch = card_height(gcw, portrait, kind == "recent")
-        local n = #items
-        if max_rows then n = math.min(n, gcols * max_rows) end
-        for i = 1, n do
-            local c, r = (i - 1) % gcols, math.floor((i - 1) / gcols)
-            local cx, cy = m + c * (gcw + gap), y + r * (gch + gap) + (1 - (a or 1)) * 10 * S
-            if cy + gch > -20 * S and cy < H + 20 * S then render_card(items[i], cx, cy, gcw, gch, a or 1, dt, siblings, kind, portrait) end
-        end
-        local rows = math.ceil(n / gcols)
-        y = y + rows * (gch + gap)
-    end
-    -- collapsible section header; returns (is_open, fade-in amount)
-    local function section(key, title, sub, count, ctl)
-        local is_open = not collapsed[key]
-        local e = step(lib.open_anim[key] or (is_open and 1 or 0), is_open and 1 or 0, dt, 180)
-        lib.open_anim[key] = e
-        if e ~= (is_open and 1 or 0) then animating = true end
-        local hy, hh = y - 4 * S, (sub and 52 or 40) * S
-        local o = inside(m - 10 * S, hy, W - m + 10 * S, hy + hh) and not (sec_drag and sec_drag.active)
-        local h = hover_anim("sec" .. key, o, dt)
-        fill("FFFFFF", 0.06 * h, rrect(m - 10 * S, hy, W - 2 * m + 20 * S, hh, 14 * S))
-        -- chevron: points down when open, right when collapsed
-        local ang = (1 - ease(e)) * -math.pi / 2
-        local cx, cy = m + 8 * S, y + 12 * S
-        local function rot(px, py) return cx + px * math.cos(ang) - py * math.sin(ang), cy + px * math.sin(ang) + py * math.cos(ang) end
-        local ax, ay = rot(-5 * S, -2.5 * S)
-        local bx, by = rot(0, 2.5 * S)
-        local qx, qy = rot(5 * S, -2.5 * S)
-        local cc = col(opts.text, 0.7 + 0.3 * h)
-        shape(cc, line(ax, ay, bx, by, 2 * S))
-        shape(cc, line(bx, by, qx, qy, 2 * S))
-        local ghosted = sec_drag and sec_drag.active and sec_drag.key == key
-        text(m + 26 * S, y + 11 * S, 4, 18 * S, col("FFFFFF", ghosted and 0.25 or 0.95), title, 700)
-        if sub then text(m + 26 * S, y + 33 * S, 4, 12 * S, col(opts.muted, 1), sub, 500, clipr(0, 0, W - m - 120 * S, H)) end
-        local count_w = 0
-        if count and ctl and ctl.more then
-            local label = "See all " .. count .. "  ›"
-            count_w = text_width(label, 13 * S, 600)
-            local mo = inside(W - m - count_w - 8 * S, y, W - m + 6 * S, y + 22 * S)
-            local mh = hover_anim("more" .. key, mo, dt)
-            text(W - m, y + 11 * S, 6, 13 * S, col(mh > 0.5 and opts.accent or opts.text, 0.75 + 0.25 * mh), label, 600)
-            ctl.more_hit = { W - m - count_w - 8 * S, y - 4 * S, W - m + 6 * S, y + 24 * S }
-        elseif count then
-            local label = count .. (count == 1 and " item" or " items")
-            count_w = text_width(label, 13 * S, 500)
-            text(W - m, y + 11 * S, 6, 13 * S, col(opts.muted, 0.6 + 0.4 * h), label, 500)
-        end
-        sec_pos[#sec_pos + 1] = { key = key, cy = hy + hh / 2, top = hy }
-        if not (sec_drag and sec_drag.active) then
-            add_hit(m - 10 * S, hy, W - m + 10 * S, hy + hh, function()
-                sec_drag = { key = key, title = title, sy = mouse.y, active = false }
-                dragging = "section"
-            end)
-            if ctl and ctl.more_hit then
-                local mh_ = ctl.more_hit
-                add_hit(mh_[1], mh_[2], mh_[3], mh_[4], ctl.more)
-            end
-        end
-        -- grip dots: shows the header can be dragged
-        if h > 0 and ctl then
-            local gx = W - m - count_w - (count and 30 or 20) * S
-            local gy = hy + hh / 2
-            for gi = 0, 2 do
-                for gj = 0, 1 do
-                    fill("FFFFFF", 0.55 * h, circle(gx + gj * 6 * S, gy + (gi - 1) * 6 * S, 1.6 * S))
-                end
-            end
-        end
-        y = y + (sub and 54 or 40) * S
-        return is_open, ease(e)
-    end
-
-    if not lib.cur and lib.search.text ~= "" then
-        local res = lib.search_results()
-        local function heading(t, n)
-            text(m, y + 10 * S, 4, 18 * S, col("FFFFFF", 0.95), t, 700)
-            text(m + text_width(t, 18 * S, 700) + 10 * S, y + 11 * S, 4, 13 * S, col(opts.muted, 1), tostring(n), 600)
-            y = y + 40 * S
-        end
-        local any = false
-        for _, grp in ipairs(res) do
-            if #grp.items > 0 then
-                any = true
-                heading(grp.title, #grp.items)
-                grid(grp.items, grp.siblings, "f", grp.rows)
-                y = y + 14 * S
-            end
-        end
-        if not any then
-            text(m, y + 10 * S, 4, 16 * S, col(opts.muted, 1), "No matches for \"" .. lib.search.text .. "\"", 500)
-            y = y + 40 * S
-        end
-    elseif lib.cur then
-        local d = scan_multi(lib.cur.paths)
-        local items = {}
-        for _, e in ipairs(d.dirs) do items[#items + 1] = e end
-        for _, e in ipairs(d.files) do items[#items + 1] = e end
-        if #items == 0 then
-            text(m, y + 10 * S, 4, 15 * S, col(opts.muted, 1), "No videos in this folder", 500)
-            y = y + 40 * S
-        end
-        grid(items, d.files, "f")
-    else
-        local recent, seen_show = {}, {}
-        local merged = {}
-        for _, h in ipairs(history) do merged[#merged + 1] = h end
-        for _, e in ipairs(plex.recent) do
-            local mine = history_find(e.path)
-            if not mine then merged[#merged + 1] = { path = e.path, title = e.title, pos = e.pos, dur = e.dur, done = e.done, t = e.t, plex = true } end
-        end
-        table.sort(merged, function(p1, p2)
-            local t1 = math.max(p1.t or 0, (plex_get(p1.path) or {}).t or 0)
-            local t2 = math.max(p2.t or 0, (plex_get(p2.path) or {}).t or 0)
-            return t1 > t2
-        end)
-        for _, h in ipairs(merged) do
-            -- one tile per show: history is newest-first, so the first episode seen wins
-            local key = norm_path(h.path)
-            local dir = not is_url(h.path) and parent_dir(h.path)
-            if dir and season_number(basename(dir)) and parent_dir(dir) then key = norm_path(parent_dir(dir)) end
-            if not seen_show[key] and (is_url(h.path) or utils.file_info(h.path)) then
-                seen_show[key] = true
-                -- continue watching: in-progress stays; a finished episode becomes the next unwatched one;
-                -- finished movies and finished shows drop out
-                local pr = pos_get(h.path) or h
-                if not pr.done then
-                    recent[#recent + 1] = h
-                elseif dir and season_number(basename(dir)) then
-                    local list = context_list(h.path)
-                    local idx
-                    for i, lp in ipairs(list) do if norm_path(lp) == norm_path(h.path) then idx = i end end
-                    for i = (idx or #list) + 1, #list do
-                        local q = pos_get(list[i])
-                        if not (q and q.done) then
-                            recent[#recent + 1] = { path = list[i], t = h.t, upnext = true, src = h.path }
-                            break
-                        end
-                    end
-                end
-            end
-            if #recent >= math.max(1, math.floor((W - 2 * m + gap) / (210 * S + gap))) then break end
-        end
-        local secs = {}
-        if #recent > 0 then secs[#secs + 1] = { key = "Recent" } end
-        for _, root in ipairs(lib_roots()) do secs[#secs + 1] = { key = "lib:" .. root.name, root = root } end
-        for i, sc in ipairs(secs) do
-            sc.rank = 1000 + i
-            for j, k in ipairs(sec_order) do if k == sc.key then sc.rank = j end end
-        end
-        table.sort(secs, function(p1, p2) return p1.rank < p2.rank end)
-        local function move(idx, dir)
-            local j = idx + dir
-            if j < 1 or j > #secs then return end
-            secs[idx], secs[j] = secs[j], secs[idx]
-            local new, seen = {}, {}
-            for _, sc in ipairs(secs) do new[#new + 1] = sc.key; seen[sc.key] = true end
-            for i, k in ipairs(sec_order) do -- keep sections that are hidden right now (e.g. an empty Recent)
-                if not seen[k] then table.insert(new, math.min(i, #new + 1), k) end
-            end
-            sec_order = new
-            save_lib_state()
-            request()
-        end
-        sec_pos = {}
-        lib.sec_keys = {}
-        for _, sc in ipairs(secs) do lib.sec_keys[#lib.sec_keys + 1] = sc.key end
-        local dragging_sec = sec_drag and sec_drag.active
-        for idx, sc in ipairs(secs) do
-            local ctl = { first = idx == 1, last = idx == #secs }
-            if not sc.root then
-                local open_, a = section("Recent", "Continue watching", nil, nil, ctl)
-                if open_ and not dragging_sec then grid(recent, nil, "recent", 1, a) end
-            else
-                local root = sc.root
-                local d = scan_multi(root.paths)
-                local items = {}
-                for _, e in ipairs(d.dirs) do items[#items + 1] = e end
-                for _, e in ipairs(d.files) do items[#items + 1] = e end
-                if #items > grid_cols(items, "f") * 2 then
-                    ctl.more = function()
-                        table.insert(lib.stack, { view = false, scroll = lib.scroll })
-                        lib.cur = { name = root.name, paths = root.paths }
-                        lib.scroll = 0
-                        request()
-                    end
-                end
-                local open_, a = section("lib:" .. root.name, root.name, table.concat(root.paths, "   +   "), #items, ctl)
-                if open_ and not dragging_sec then
-                    if #items == 0 then
-                        local found = false
-                        for _, p in ipairs(root.paths) do if utils.file_info(p) then found = true end end
-                        text(m, y + 6 * S, 4, 14 * S, col(opts.muted, a),
-                            found and "No videos here yet" or "Folder not found. Check library_folders in glass.conf", 500)
-                        y = y + 40 * S
-                    end
-                    grid(items, d.files, "f", 2, a)
-                end
-            end
-            y = y + 14 * S
-        end
-        if dragging_sec then
-            -- where the section would land
-            local others = {}
-            for _, sp in ipairs(sec_pos) do if sp.key ~= sec_drag.key then others[#others + 1] = sp end end
-            local idx = 1
-            for _, sp in ipairs(others) do if mouse.y > sp.cy then idx = idx + 1 end end
-            lib.drop_idx = idx
-            local ly = others[idx] and (others[idx].top - 7 * S) or (y - 10 * S)
-            glow(opts.accent, 0.9, rrect(m - 10 * S, ly - 1.5 * S, W - 2 * m + 20 * S, 3 * S, 1.5 * S), 6 * S)
-            fill(opts.accent, 1, rrect(m - 10 * S, ly - 1.5 * S, W - 2 * m + 20 * S, 3 * S, 1.5 * S))
-            -- floating copy of the dragged header
-            local gy = mouse.y - 22 * S
-            glow(opts.accent, 0.35, rrect(m - 10 * S, gy, W - 2 * m + 20 * S, 44 * S, 16 * S), 12 * S)
-            glass(m - 10 * S, gy, W - 2 * m + 20 * S, 44 * S, 16 * S, 1, true)
-            for gi = 0, 2 do
-                for gj = 0, 1 do fill("FFFFFF", 0.7, circle(m + 6 * S + gj * 6 * S, gy + 22 * S + (gi - 1) * 6 * S, 1.6 * S)) end
-            end
-            text(m + 26 * S, gy + 22 * S, 4, 18 * S, col("FFFFFF", 1), sec_drag.title, 700)
-            animating = true
-        end
-    end
-    lib.max_scroll = math.max(0, (y - top_y) - H + 40 * S)
-    lib.scroll = clamp(lib.scroll, 0, lib.max_scroll)
-    lib.target = clamp(lib.target, 0, lib.max_scroll)
-    lib.prev = lib.scroll
-    if lib.max_scroll > 0 then
-        -- scrollbar: drag the thumb, or click the track to jump there
-        local view = H - 24 * S
-        local sh = math.max(40 * S, view * H / (H + lib.max_scroll))
-        local sy = 12 * S + (view - sh) * (lib.scroll / lib.max_scroll)
-        lib.sb = { top = 12 * S, view = view, sh = sh }
-        local zone = inside(W - 20 * S, 12 * S, W, 12 * S + view)
-        local sbh = hover_anim("libsb", zone or dragging == "libscroll", dt)
-        local tw = (3 + 3 * sbh) * S
-        if sbh > 0 then fill("FFFFFF", 0.05 * sbh, rrect(W - 6 * S - tw, 12 * S, tw, view, tw / 2)) end
-        fill("FFFFFF", 0.18 + 0.22 * sbh, rrect(W - 6 * S - tw, sy, tw, sh, tw / 2))
-        add_hit(W - 20 * S, 12 * S, W, 12 * S + view, function()
-            lib.sb_grab = (mouse.y >= sy and mouse.y <= sy + sh) and (mouse.y - sy) or sh / 2
-            dragging = "libscroll"
-            lib.scroll_drag()
-        end)
-    end
-end
-
--- a show's folder for episodes in "Season N" folders, otherwise the file itself
 local function show_key(path)
     if not path or is_url(path) then return path end
     local dir = parent_dir(path)
@@ -3130,16 +2313,14 @@ local function render(now, dt)
         end
     end
     local panel_top
-    if P["idle-active"] then
-        render_library(dt)
-    else
+    -- nothing is drawn while idle: the library lives in the Glass app now
+    if not P["idle-active"] then
         local a = ease(anim.ui)
         if a > 0 then panel_top = render_controls(now, dt, a, cw) end
         render_flash(now, cw)
     end
     render_playlist(dt)
     if not P["idle-active"] then render_menu(dt, cw, panel_top) end
-    posters_apply((anim.playlist > 0) and (W - panel_width() * ease(anim.playlist) - 16 * S) or nil)
     ov.res_x, ov.res_y = W, H
     ov.data = table.concat(out, "\n")
     ov:update()
@@ -3191,7 +2372,6 @@ local function on_down()
     last_move = mp.get_time()
     local hit = find_hit()
     last_down_video = false
-    if lib.search.focus and not (hit and hit.group == "search") then lib.search_focus(false) end
     if menu and not (hit and (hit.group == "menu" or hit.keeps_menu)) then
         menu = nil
         request()
@@ -3208,23 +2388,6 @@ local function on_down()
 end
 
 local function on_up()
-    if dragging == "section" and sec_drag then
-        local d = sec_drag
-        sec_drag = nil
-        dragging = nil
-        if d.active then
-            local keys = {}
-            for _, k in ipairs(lib.sec_keys or {}) do if k ~= d.key then keys[#keys + 1] = k end end
-            table.insert(keys, clamp(lib.drop_idx or (#keys + 1), 1, #keys + 1), d.key)
-            set_section_order(keys)
-            lib.scroll = d.saved_scroll or 0
-        else
-            collapsed[d.key] = (not collapsed[d.key]) or nil
-            save_lib_state()
-        end
-        request()
-        return
-    end
     if dragging == "seek" then seek_from_mouse(true) end
     dragging = nil
     request()
@@ -3241,10 +2404,7 @@ end)
 
 local function wheel(dir)
     local pw = (opts.playlist_width + 16) * S * ease(anim.playlist)
-    if P["idle-active"] and not (playlist_open and mouse.x >= W - pw) then
-        lib.target = clamp((lib.target or lib.scroll) - dir * 120 * S, 0, lib.max_scroll)
-        lib.last_scroll_t = mp.get_time()
-    elseif playlist_open and mouse.x >= W - pw then
+    if playlist_open and mouse.x >= W - pw then
         pl_scroll = (plv.target or pl_scroll) - dir * 46 * S * 2
         plv.target = pl_scroll
         plv.wheel = true
@@ -3258,9 +2418,6 @@ mp.add_forced_key_binding("WHEEL_UP", "glass-wheel-up", function() wheel(1) end)
 mp.add_forced_key_binding("WHEEL_DOWN", "glass-wheel-down", function() wheel(-1) end)
 
 mp.add_key_binding("TAB", "toggle-playlist", toggle_playlist)
-mp.add_key_binding("ctrl+f", "search", function()
-    if P["idle-active"] then lib.search_focus(true); request() end
-end)
 
 mp.observe_property("mouse-pos", "native", function(_, m)
     if not m then return end
@@ -3268,11 +2425,6 @@ mp.observe_property("mouse-pos", "native", function(_, m)
     mouse = m
     if dragging == "seek" then seek_from_mouse(false)
     elseif dragging == "volume" then volume_from_mouse()
-    elseif dragging == "libscroll" then lib.scroll_drag()
-    elseif dragging == "section" and sec_drag and not sec_drag.active and math.abs(mouse.y - sec_drag.sy) > 6 * S then
-        sec_drag.active = true
-        sec_drag.saved_scroll = lib.scroll
-        lib.scroll = 0
     end
     request()
 end)
@@ -3281,7 +2433,6 @@ for _, name in ipairs({ "pause", "duration", "volume", "mute", "fullscreen", "pl
     "media-title", "filename/no-ext", "video-params", "file-size", "playlist-pos", "idle-active", "display-hidpi-scale", "osd-dimensions", "loop-playlist", "sid", "chapter-list" }) do
     mp.observe_property(name, "native", function(_, v)
         if name == "idle-active" and v and not P[name] then lib.cache = {}; plex_reload() end
-        if name == "idle-active" and not v then lib.search_focus(false) end
 
         P[name] = v
         request()
