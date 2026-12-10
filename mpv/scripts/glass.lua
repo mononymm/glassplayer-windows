@@ -733,15 +733,11 @@ local function render_controls(now, dt, a, cw)
     end
     if show.chap then draw_button("chprev", mid - 50 * S, cy, I.seg_prev(mid - 50 * S, cy, S), a, dt, function() mp.commandv("add", "chapter", "-1") end,
         false, { label = "Previous chapter", disabled = not has_ch }) end
-    do -- play / pause: a larger flat icon, in the accent color so it stands out
+    do -- play / pause: low profile, just the icon (white, red outline, soft drop shadow)
         local bx, r0 = mid, 21 * S
         local over = inside(bx - r0, cy - r0, bx + r0, cy + r0)
         local h = hover_anim("play", over, dt)
-        local rr = r0 * (0.94 + 0.06 * h)
-        glow(opts.accent, (0.35 + 0.35 * h) * a, circle(bx, cy, rr), 10 * S)
-        fill(opts.accent, a, circle(bx, cy, rr))
-        if h > 0 then fill("FFFFFF", 0.12 * h * a, circle(bx, cy, rr)) end
-        local u = 1.1 * S
+        local u = (1.25 + 0.08 * h) * S
         -- when play/pause changes (mouse, keyboard or media key), cross-fade the icons for 0.28 s
         if anim.pp_state ~= P.pause then
             if anim.pp_state ~= nil then anim.pp_t = now end
@@ -752,14 +748,17 @@ local function render_controls(now, dt, a, cw)
             if op <= 0.01 then return end
             local uu = u * scale
             -- the triangle is centered on its balance point so it sits optically in the middle
-            shapes(col("FFFFFF", op * a), paused and I.play(bx + 0.67 * uu, cy, uu) or I.pause(bx, cy, uu))
+            local paths = paused and I.play(bx + 0.67 * uu, cy, uu) or I.pause(bx, cy, uu)
+            for _, pth in ipairs(paths) do
+                fill("000000", 0.55 * op * a, pth, 5 * S)                                 -- drop shadow
+                stroke(opts.accent, (0.85 + 0.15 * h) * op * a, (1.6 + 0.4 * h) * S, pth)  -- red outline
+            end
+            shapes(col("FFFFFF", op * a), paths)
         end
         if t < 1 then
             local e2 = ease(t)
             icon(not P.pause, 1 - 0.35 * e2, 1 - e2)          -- old icon shrinks away
             icon(P.pause, 0.65 + 0.35 * e2, e2)                -- new icon grows in
-            -- a soft ring that drifts outward and fades
-            stroke(opts.accent, 0.45 * (1 - e2) * a, 1.2 * S, circle(bx, cy, rr + (2 + 9 * e2) * S))
             animating = true
         else
             icon(P.pause, 1, 1)
