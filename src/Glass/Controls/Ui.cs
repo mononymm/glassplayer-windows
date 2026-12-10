@@ -333,49 +333,61 @@ public static class Ui
 
         var host = new Grid();
         host.Children.Add(sv);
-        // full-height strips at both edges: click anywhere on them to scroll the row.
-        // A soft fade that deepens as the mouse gets closer; the chevron glows on hover.
-        LinearGradientBrush Fade(bool left, double strength)
+        // Cards fade out at an edge where the row goes on (a mask on the row itself, so the fade follows
+        // every card exactly, hovered ones included, with no shaded box laid over them). The arrows sit
+        // on the faded part and appear on hover.
+        void UpdateMask()
         {
-            var c = Ui.BgColor;
-            byte A(double x) => (byte)Math.Round(255 * Math.Clamp(x, 0, 1));
-            var br = new LinearGradientBrush
+            var w = sv.ActualWidth;
+            if (w <= 0) return;
+            var moreLeft = sv.HorizontalOffset > 1;
+            var moreRight = sv.HorizontalOffset < sv.ScrollableWidth - 1;
+            if (!moreLeft && !moreRight) { sv.OpacityMask = null; return; }
+            Color On(double a) => Color.FromArgb((byte)(255 * a), 0, 0, 0);
+            double X(double px) => Math.Clamp(px / w, 0, 1);
+            var stops = new GradientStopCollection();
+            if (moreLeft)
             {
-                StartPoint = new Point(left ? 0 : 1, 0.5), EndPoint = new Point(left ? 1 : 0, 0.5),
-                GradientStops =
-                {
-                    new GradientStop(Color.FromArgb(A(strength), c.R, c.G, c.B), 0),   // same black as the side bar, so there's no seam
-                    new GradientStop(Color.FromArgb(A(strength * 0.72), c.R, c.G, c.B), 0.35),
-                    new GradientStop(Color.FromArgb(A(strength * 0.30), c.R, c.G, c.B), 0.70),
-                    new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 1),
-                },
-            };
+                stops.Add(new GradientStop(On(0), 0));
+                stops.Add(new GradientStop(On(0), X(30)));
+                stops.Add(new GradientStop(On(0.35), X(75)));
+                stops.Add(new GradientStop(On(0.75), X(125)));
+                stops.Add(new GradientStop(On(1), X(185)));
+            }
+            else stops.Add(new GradientStop(On(1), 0));
+            if (moreRight)
+            {
+                stops.Add(new GradientStop(On(1), X(w - 185)));
+                stops.Add(new GradientStop(On(0.75), X(w - 125)));
+                stops.Add(new GradientStop(On(0.35), X(w - 75)));
+                stops.Add(new GradientStop(On(0), X(w - 30)));
+                stops.Add(new GradientStop(On(0), 1));
+            }
+            else stops.Add(new GradientStop(On(1), 1));
+            var br = new LinearGradientBrush(stops, new Point(0, 0.5), new Point(1, 0.5));
             br.Freeze();
-            return br;
+            sv.OpacityMask = br;
         }
-        (Border strip, Rectangle deep) Edge(bool left)
+        sv.SizeChanged += (_, _) => UpdateMask();
+        sv.Loaded += (_, _) => UpdateMask();
+
+        Border Edge(bool left)
         {
-            var g = new Grid();
-            g.Children.Add(new Rectangle { Fill = Fade(left, 0.70) });                 // always-on soft fade
-            var deep = new Rectangle { Fill = Fade(left, 1.0), Opacity = 0 };         // deepens with mouse proximity
-            g.Children.Add(deep);
             var glowFx = new DropShadowEffect { Color = Colors.White, BlurRadius = 16, ShadowDepth = 0, Opacity = 0 };
             var chevron = Icon(left ? IcoChevronL : IcoChevronR, 24, Brushes.White).With(i =>
             {
+                // mirror images: each arrow sits the same distance in from its edge
                 i.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-                // mirror images: each arrow sits in the gutter beside the cards, the same distance in from its edge
+                i.VerticalAlignment = VerticalAlignment.Center;
                 i.Margin = new Thickness(left ? 26 : 0, 0, left ? 0 : 26, 0);
-                i.Opacity = 0.7;
+                i.Opacity = 0.75;
                 i.Effect = glowFx;
             });
-            g.Children.Add(chevron);
             var strip = new Border
             {
-                // the left one runs from the page's very edge (next to the side bar), so cards
-                // scrolling off to the left fade out instead of showing in a gap before the shading
-                Width = left ? Inset + 76 : 140, Child = g, Cursor = Cursors.Hand, Background = Brushes.Transparent,
+                Width = left ? Inset : 110, Child = chevron, Cursor = Cursors.Hand, Background = Brushes.Transparent,
                 HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-                Margin = new Thickness(0, 22, 0, 62),   // cover the cards, not the titles under them
+                Margin = new Thickness(0, 22, 0, 62),   // beside the cards, not over the titles under them
                 Opacity = 0, IsHitTestVisible = false,
             };
             var dur = TimeSpan.FromMilliseconds(140);
@@ -386,23 +398,15 @@ public static class Ui
             };
             strip.MouseLeave += (_, _) =>
             {
-                chevron.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.7, dur));
+                chevron.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.75, dur));
                 glowFx.BeginAnimation(DropShadowEffect.OpacityProperty, new DoubleAnimation(0, dur));
             };
             strip.MouseLeftButtonUp += (_, e) => { e.Handled = true; SmoothScroll.ScrollRow(sv, (left ? -1 : 1) * sv.ViewportWidth * 0.8); };
             strip.MouseLeftButtonDown += (_, e) => e.Handled = true;
-            return (strip, deep);
+            return strip;
         }
-        var (leftEdge, leftDeep) = Edge(true);
-        var (rightEdge, rightDeep) = Edge(false);
-        // the closer the mouse is to an edge, the darker that edge's fade
-        host.MouseMove += (_, e) =>
-        {
-            var x = e.GetPosition(host).X;
-            var w = host.ActualWidth;
-            leftDeep.Opacity = Math.Clamp(1 - x / (320 + Inset), 0, 1);
-            rightDeep.Opacity = Math.Clamp(1 - (w - x) / 320, 0, 1);
-        };
+        var leftEdge = Edge(true);
+        var rightEdge = Edge(false);
         host.Children.Add(leftEdge);
         host.Children.Add(rightEdge);
         void Arrows(bool show)
@@ -415,7 +419,7 @@ public static class Ui
         }
         host.MouseEnter += (_, _) => Arrows(true);
         host.MouseLeave += (_, _) => Arrows(false);
-        sv.ScrollChanged += (_, _) => Arrows(host.IsMouseOver);
+        sv.ScrollChanged += (_, _) => { Arrows(host.IsMouseOver); UpdateMask(); };
         outer.Children.Add(host);
         return outer;
     }
