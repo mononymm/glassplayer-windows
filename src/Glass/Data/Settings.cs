@@ -18,6 +18,8 @@ public sealed class Settings
     public Dictionary<int, string> SectionSort { get; set; } = new();
     public double TileSize { get; set; } = 176;
     public bool SidebarExpanded { get; set; }
+    /// <summary>Theater mode (full screen, remote control). Glass opens the way it was left.</summary>
+    public bool Theater { get; set; }
 
     public static string AppDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Glass");
     public static string CacheDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Glass", "cache");

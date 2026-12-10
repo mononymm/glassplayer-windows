@@ -40,6 +40,10 @@ local opts = {
     anime_shaders = "ArtCNN_C4F16.glsl,KrigBilateral.glsl,SSimDownscaler.glsl",
     live_shaders = "FSRCNNX_x2_16-0-4-1.glsl,KrigBilateral.glsl,SSimDownscaler.glsl",
     anime_folders = "Anime,Unsorted", -- a path containing any of these words uses the anime shaders
+    -- theater mode (the Glass app turns this on): remote-friendly keys, a red focus ring, bigger controls
+    theater = false,
+    theater_scale = 1.35,
+    theater_hide = 5,             -- seconds the controls stay up after a remote key
 }
 options.read_options(opts, "glass")
 -- the subtitle track Plex has for the current file is applied once; picking one in the menu wins
@@ -65,6 +69,8 @@ local flash = { t = -10, icon = "play" }
 local last_margin = -1
 local timer
 local last_tick = mp.get_time()
+-- theater mode: which control the remote is on, how long the controls stay up, the open menu's row
+local tv = { focus = "play", row_focus = "play", until_t = 0, items = {}, menu_i = nil, menu_rows = nil, menu_n = 0, boost = false }
 
 -- ---------------------------------------------------------------- helpers
 local function clamp(v, a, b) return math.max(a, math.min(b, v)) end
@@ -496,8 +502,20 @@ end
 -- ---------------------------------------------------------------- rendering
 local function panel_width() return (opts.playlist_width + 16) * S end
 
+-- theater mode: controls register themselves as they're drawn, so the remote can step through them
+local function tv_add(id, x, act, disabled)
+    if opts.theater then tv.items[#tv.items + 1] = { id = id, x = x, act = act, disabled = disabled } end
+end
+local function tv_on(id) return opts.theater and tv.focus == id end
+-- the focus mark: the same red as the play/pause outline, with a soft glow
+local function tv_ring(path, a)
+    glow(opts.accent, 0.6 * a, path, 7 * S)
+    stroke(opts.accent, a, 2.4 * S, path)
+end
+
 local function want_visible(now)
     if dragging or menu then return true end
+    if opts.theater and now < tv.until_t then return true end
     if P.pause and opts.show_when_paused then return true end
     if not mouse.hover then return false end
     if mouse.y > H - 150 * S and mouse.x < W - panel_width() * ease(anim.playlist) then return true end
@@ -508,7 +526,9 @@ local tooltip = nil
 local function draw_button(id, cx, cy, icon_paths, a, dt, onclick, active, extra)
     local r = 18 * S
     local disabled = extra and extra.disabled
-    local over = inside(cx - r, cy - r, cx + r, cy + r) and not disabled
+    tv_add(id, cx, onclick, disabled)
+    local focused = tv_on(id) and not disabled
+    local over = (inside(cx - r, cy - r, cx + r, cy + r) or focused) and not disabled
     if over and extra and extra.label then tooltip = { x = cx, y = cy - 70 * S, label = extra.label, id = id } end
     local h = hover_anim(id, over, dt)
     if h > 0 then
@@ -519,6 +539,7 @@ local function draw_button(id, cx, cy, icon_paths, a, dt, onclick, active, extra
     local gop = (active and (0.55 + 0.35 * h) or 0.5 * h) * a
     if gop > 0 then for _, p in ipairs(icon_paths) do glow(gcol, gop, p, 6 * S) end end
     shapes(col(active and opts.accent or opts.text, (disabled and 0.3 or (0.82 + 0.18 * h)) * a), icon_paths)
+    if focused then tv_ring(circle(cx, cy, r + 5 * S), a) end
     if a > 0.2 and not disabled then add_hit(cx - r, cy - r, cx + r, cy + r, onclick, extra) end
 end
 local function draw_tooltip(a, dt, cw)
@@ -653,7 +674,8 @@ local function render_controls(now, dt, a, cw)
     local sx1, sx2 = side, cw - side
     seek_geom.x1, seek_geom.x2 = sx1, sx2
     local seek_over = inside(sx1 - 8 * S, sy - 14 * S, sx2 + 8 * S, sy + 14 * S)
-    anim.seek = step(anim.seek, (seek_over or dragging == "seek") and 1 or 0, dt, 120)
+    local seek_kb = tv_on("seek")
+    anim.seek = step(anim.seek, (seek_over or seek_kb or dragging == "seek") and 1 or 0, dt, 120)
     local e = ease(anim.seek)
     -- slim, flat bar that matches the line weight of the icons
     local bh = (3 + 2 * e) * S
@@ -707,7 +729,17 @@ local function render_controls(now, dt, a, cw)
             dragging = "seek"; seek_from_mouse(false)
         end)
     end
-    if seek_over and dur and dur > 0 and e > 0 and not (tooltip and tooltip.id == "watchmark") then
+    if seek_kb and dur and dur > 0 then
+        -- remote on the bar: a knob with the red ring, and the time above it
+        fill("FFFFFF", a, circle(fx, sy, 7 * S))
+        tv_ring(circle(fx, sy, 12 * S), a)
+        local label = fmt_time(pos)
+        local tw = (#label * 8.4 + 24) * S
+        local tx = clamp(fx - tw / 2, 8 * S, cw - tw - 8 * S)
+        solid_bubble(tx, py1 - 22 * S, tw, 30 * S, 15 * S, a)
+        text(tx + tw / 2, py1 - 7 * S, 5, 14 * S, col(opts.text, a), label, 600)
+    end
+    if seek_over and not seek_kb and dur and dur > 0 and e > 0 and not (tooltip and tooltip.id == "watchmark") then
         local mx = clamp(mouse.x, sx1, sx2)
         local label = fmt_time((mx - sx1) / (sx2 - sx1) * dur)
         local tw = (#label * 8.4 + 24) * S
@@ -743,7 +775,8 @@ local function render_controls(now, dt, a, cw)
         false, { label = "Previous chapter", disabled = not has_ch }) end
     do -- play / pause: low profile, just the icon (white, red outline, soft drop shadow)
         local bx, r0 = mid, 21 * S
-        local over = inside(bx - r0, cy - r0, bx + r0, cy + r0)
+        tv_add("play", bx, toggle_pause)
+        local over = inside(bx - r0, cy - r0, bx + r0, cy + r0) or tv_on("play")
         local h = hover_anim("play", over, dt)
         local u = (1.25 + 0.08 * h) * S
         -- when play/pause changes (mouse, keyboard or media key), cross-fade the icons for 0.28 s
@@ -771,6 +804,7 @@ local function render_controls(now, dt, a, cw)
         else
             icon(P.pause, 1, 1)
         end
+        if tv_on("play") then tv_ring(circle(bx, cy, r0 + 5 * S), a) end
         if a > 0.2 then add_hit(bx - r0, cy - r0, bx + r0, cy + r0, toggle_pause) end
     end
     for _, sk in ipairs(show.skip and { { "skipb", mid - 96 * S, I.skip_back, "-10", "10", "Back 10 seconds" },
@@ -836,19 +870,21 @@ local function render_controls(now, dt, a, cw)
     local x = px2 - 36 * S
     draw_button("fs", x, cy, I.fullscreen(x, cy, S, P.fullscreen), a, dt, function() mp.commandv("cycle", "fullscreen") end,
         false, { label = P.fullscreen and "Exit fullscreen" or "Fullscreen" })
-    x = x - 44 * S
-    draw_button("pl", x, cy, I.playlist(x, cy, S), a, dt, toggle_playlist, playlist_open, { label = "Playlist" })
+    if not opts.theater then
+        x = x - 44 * S
+        draw_button("pl", x, cy, I.playlist(x, cy, S), a, dt, toggle_playlist, playlist_open, { label = "Playlist" })
+    end
     x = x - 44 * S
     local subs, auds = tracks("sub"), tracks("audio")
     if #subs > 0 then
         local bx = x
         local on = P.sid and P.sid ~= false and P.sid ~= "no"
-        draw_button("sub", bx, cy, I.subs(bx, cy, S), a, dt, function() open_menu("sub", bx) end, on, { keeps_menu = true, label = "Subtitles" })
+        draw_button("sub", bx, cy, I.subs(bx, cy, S), a, dt, function() open_menu("sub", bx); tv.menu_i = nil end, on, { keeps_menu = true, label = "Subtitles" })
         x = x - 44 * S
     end
     if #auds > 0 then
         local bx = x
-        draw_button("aud", bx, cy, I.audio(bx, cy, S), a, dt, function() open_menu("audio", bx) end, menu and menu.kind == "audio", { keeps_menu = true, label = "Audio" })
+        draw_button("aud", bx, cy, I.audio(bx, cy, S), a, dt, function() open_menu("audio", bx); tv.menu_i = nil end, menu and menu.kind == "audio", { keeps_menu = true, label = "Audio" })
         x = x - 44 * S
     end
     x = x + 4 * S
@@ -893,7 +929,12 @@ local function render_controls(now, dt, a, cw)
         local x1, y1 = cx2 - cw2, cy - 14 * S
         -- divider between the chip and the volume group
         fill("FFFFFF", 0.16 * a, box(vix - 22 * S, cy - 10 * S, vix - 21.5 * S, cy + 10 * S))
-        local over = inside(x1, y1, cx2, cy + 14 * S)
+        local function cycle_mode()
+            local nxt = { anime = "live", live = "off", off = "anime" }
+            set_shader_mode(nxt[mode] or "anime")
+        end
+        tv_add("chip", x1 + cw2 / 2, cycle_mode)
+        local over = inside(x1, y1, cx2, cy + 14 * S) or tv_on("chip")
         local h = hover_anim("chip", over, dt)
         local p = rrect(x1, y1, cw2, 28 * S, 14 * S)
         fill(on and opts.accent or "FFFFFF", ((on and 0.16 or 0.08) + 0.08 * h) * a, p)
@@ -904,12 +945,8 @@ local function render_controls(now, dt, a, cw)
         if on then glow(opts.accent, 0.6 * a, spark, 5 * S) end
         fill(on and opts.accent or opts.muted, a, spark)
         text(x1 + 28 * S, cy, 4, 12 * S, col(on and "FF8A86" or opts.muted, (0.9 + 0.1 * h) * a), label, 600)
-        if a > 0.2 then
-            add_hit(x1, y1, cx2, cy + 14 * S, function()
-                local nxt = { anime = "live", live = "off", off = "anime" }
-                set_shader_mode(nxt[mode] or "anime")
-            end)
-        end
+        if tv_on("chip") then tv_ring(rrect(x1 - 4 * S, y1 - 4 * S, cw2 + 8 * S, 36 * S, 18 * S), a) end
+        if a > 0.2 then add_hit(x1, y1, cx2, cy + 14 * S, cycle_mode) end
         if over then
             local how = shader_state.auto and "auto" or "set for this show"
             tooltip = { x = x1 + cw2 / 2, y = cy - 70 * S, id = "chip",
@@ -946,13 +983,25 @@ local function render_menu(dt, cw, panel_top)
     local y = bottom - h + (1 - e) * 12 * S
     glass(x, y, w, h, 20 * S, e, true)
     text(x + 20 * S, y + head / 2 + 3 * S, 4, 12 * S, col(opts.muted, e), m.kind == "sub" and "SUBTITLES" or "AUDIO", 700)
+    -- remote: starts on the track that's on now
+    local kb = opts.theater and menu ~= nil
+    if kb then
+        if not tv.menu_i then
+            tv.menu_i = 1
+            for i, r in ipairs(rows) do if r.selected and i <= n then tv.menu_i = i end end
+        end
+        tv.menu_i = clamp(tv.menu_i, 1, n)
+        tv.menu_rows, tv.menu_n = rows, n
+    end
     add_hit(x, y, x + w, y + h, nil, { group = "menu" })
     for i = 1, n do
         local r = rows[i]
         local ry = y + head + (i - 1) * rh
-        local over = inside(x + 8 * S, ry, x + w - 8 * S, ry + rh)
+        local kf = kb and tv.menu_i == i
+        local over = inside(x + 8 * S, ry, x + w - 8 * S, ry + rh) or kf
         local hh = hover_anim("menu" .. i, over, dt)
         fill("FFFFFF", 0.10 * hh * e, rrect(x + 8 * S, ry + 1 * S, w - 16 * S, rh - 2 * S, 12 * S))
+        if kf then tv_ring(rrect(x + 8 * S, ry + 1 * S, w - 16 * S, rh - 2 * S, 12 * S), e) end
         if r.selected then
             glow(opts.accent, 0.9 * e, circle(x + 25 * S, ry + rh / 2, 5 * S), 6 * S)
             fill(opts.accent, e, circle(x + 25 * S, ry + rh / 2, 4 * S))
@@ -2308,6 +2357,7 @@ mp.add_timeout(1.5, hide_builtin_idle)
 
 local function render(now, dt)
     out, hits = {}, {}
+    tv.items = {}
     animating = false
     tooltip = nil
     local pe = ease(anim.playlist)
@@ -2328,6 +2378,13 @@ local function render(now, dt)
     end
     render_playlist(dt)
     if not P["idle-active"] then render_menu(dt, cw, panel_top) end
+    if tv.boost then
+        -- holding Space: 2x, shown at the top like the phone's badge
+        local label = "2×  ▶▶"
+        local tw = text_width(label, 15 * S, 700) + 32 * S
+        solid_bubble(cw / 2 - tw / 2, 28 * S, tw, 36 * S, 18 * S, 1)
+        text(cw / 2, 46 * S, 5, 15 * S, col(opts.text, 1), label, 700)
+    end
     ov.res_x, ov.res_y = W, H
     ov.data = table.concat(out, "\n")
     ov:update()
@@ -2341,7 +2398,7 @@ local function tick()
     local d = mp.get_property_native("osd-dimensions")
     if not d or d.w == 0 then return end
     W, H = d.w, d.h
-    S = opts.scale * (P["display-hidpi-scale"] or 1)
+    S = opts.scale * (P["display-hidpi-scale"] or 1) * (opts.theater and opts.theater_scale or 1)
     local vis = want_visible(now)
     anim.ui = step(anim.ui, vis and 1 or 0, dt, vis and opts.fade_in or opts.fade_out)
     anim.playlist = step(anim.playlist, playlist_open and 1 or 0, dt, 200)
@@ -2356,7 +2413,7 @@ local function tick()
     last_render = now
     render(now, dt)
     last_animating = animating
-    local busy = anim.ui > 0 or anim.playlist > 0 or anim.menu > 0 or (now - flash.t) < 0.6 or dragging or animating
+    local busy = tv.boost or anim.ui > 0 or anim.playlist > 0 or anim.menu > 0 or (now - flash.t) < 0.6 or dragging or animating
     if not busy then
         hits = {}
         timer:kill()
@@ -2425,6 +2482,116 @@ mp.add_forced_key_binding("WHEEL_UP", "glass-wheel-up", function() wheel(1) end)
 mp.add_forced_key_binding("WHEEL_DOWN", "glass-wheel-down", function() wheel(-1) end)
 
 mp.add_key_binding("TAB", "toggle-playlist", toggle_playlist)
+
+-- ---------------------------------------------------------------- theater mode: the remote
+-- Arrows move a red ring between the buttons, OK presses, Back hides the controls (then stops).
+-- With the controls hidden, left/right seek and OK brings them up. Holding Space plays at 2x.
+if opts.theater then
+    local function shown() return want_visible(mp.get_time()) end
+    local function poke()
+        tv.until_t = mp.get_time() + opts.theater_hide
+        request()
+    end
+    local function focus(id)
+        if id ~= "seek" and tv.focus ~= "seek" then tv.row_focus = tv.focus end
+        if id == "seek" and tv.focus ~= "seek" then tv.row_focus = tv.focus end
+        tv.focus = id
+    end
+    local function step_focus(dir)
+        local list = {}
+        for _, it in ipairs(tv.items) do if not it.disabled then list[#list + 1] = it end end
+        table.sort(list, function(p, q) return p.x < q.x end)
+        for i, it in ipairs(list) do
+            if it.id == tv.focus then
+                if list[i + dir] then focus(list[i + dir].id) end
+                return
+            end
+        end
+        focus("play")
+    end
+    local function seek_by(dir)
+        mp.commandv("seek", dir < 0 and "-10" or "30")
+    end
+    local function side(dir)
+        if menu then return end
+        if not shown() or tv.focus == "seek" then focus("seek"); seek_by(dir)
+        else step_focus(dir) end
+        poke()
+    end
+    local function rep(key, name, fn) mp.add_forced_key_binding(key, "glass-tv-" .. name, fn, { repeatable = true }) end
+    rep("LEFT", "left", function() side(-1) end)
+    rep("RIGHT", "right", function() side(1) end)
+    rep("UP", "up", function()
+        if menu then tv.menu_i = math.max(1, (tv.menu_i or 1) - 1)
+        elseif shown() then focus("seek")
+        else focus("play") end
+        poke()
+    end)
+    rep("DOWN", "down", function()
+        if menu then tv.menu_i = math.min(math.max(tv.menu_n, 1), (tv.menu_i or 1) + 1)
+        elseif shown() and tv.focus == "seek" then tv.focus = tv.row_focus or "play"
+        elseif not shown() then focus("play") end
+        poke()
+    end)
+    local function ok()
+        if menu then
+            local r = tv.menu_rows and tv.menu_rows[tv.menu_i or 1]
+            if r then r.action() end
+            menu = nil
+        elseif not shown() then
+            focus("play")
+        elseif tv.focus == "seek" then
+            toggle_pause()
+        else
+            for _, it in ipairs(tv.items) do
+                if it.id == tv.focus and not it.disabled then it.act(); break end
+            end
+        end
+        poke()
+    end
+    mp.add_forced_key_binding("ENTER", "glass-tv-ok", ok)
+    mp.add_forced_key_binding("KP_ENTER", "glass-tv-ok-kp", ok)
+    local function back()
+        if menu then menu = nil; poke(); return end
+        if shown() and not P.pause then
+            tv.until_t = 0
+            last_move = -100
+            request()
+            return
+        end
+        mp.commandv("stop")
+    end
+    for _, k in ipairs({ "ESC", "BS", "GO_BACK", "MBTN_BACK" }) do
+        mp.add_forced_key_binding(k, "glass-tv-back-" .. k, back)
+    end
+    -- Space: tap to pause, hold for 2x until it's let go
+    local space = { timer = nil, boosted = false, speed = 1 }
+    mp.add_forced_key_binding("SPACE", "glass-tv-space", function(e)
+        if e.event == "down" then
+            space.boosted = false
+            if space.timer then space.timer:kill() end
+            space.timer = mp.add_timeout(0.35, function()
+                space.timer = nil
+                space.boosted = true
+                space.speed = mp.get_property_number("speed", 1) or 1
+                if P.pause then mp.set_property_bool("pause", false) end
+                mp.set_property_number("speed", 2)
+                tv.boost = true
+                request()
+            end)
+        elseif e.event == "up" then
+            if space.timer then space.timer:kill(); space.timer = nil end
+            if space.boosted then
+                space.boosted = false
+                mp.set_property_number("speed", space.speed)
+                tv.boost = false
+                request()
+            else
+                toggle_pause()
+            end
+        end
+    end, { complex = true })
+end
 
 mp.observe_property("mouse-pos", "native", function(_, m)
     if not m then return end

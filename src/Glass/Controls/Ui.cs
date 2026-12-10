@@ -255,6 +255,7 @@ public static class Ui
         sp.Cursor = Cursors.Hand;
         sp.MouseLeftButtonUp += (_, e) => { e.Handled = true; onClick(); };
         sp.ToolTip = null;
+        sp.Tag = it;
         if (MenuFor != null) RightClick(sp, () => MenuFor(it), it);
         return sp;
     }
@@ -295,6 +296,7 @@ public static class Ui
         frame.MouseEnter += (_, _) => play.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(150)));
         frame.MouseLeave += (_, _) => play.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(150)));
         sp.Cursor = Cursors.Hand;
+        sp.Tag = it;
         sp.MouseLeftButtonUp += (_, e) => { e.Handled = true; onClick(); };
         if (MenuFor != null) RightClick(sp, () => MenuFor(it), it);
         return sp;
@@ -445,6 +447,9 @@ public static class Ui
         style.Setters.Add(new Setter(Control.TemplateProperty, row));
         style.Setters.Add(new Setter(UIElement.FocusableProperty, false));
         m.ItemContainerStyle = style;
+        // theater mode: the remote's arrows pick a row
+        m.PreviewKeyDown += (_, e) => Remote.MenuKey(m, e);
+        m.Opened += (_, _) => Remote.MenuOpened(m);
         return m;
     }
 
@@ -471,8 +476,9 @@ public static class Ui
             row.Children.Add(label);
             var item = new Border
             {
-                Child = row, CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 8, 22, 8),
+                Child = row, CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 6, 20, 6),
                 Background = Brushes.Transparent, Cursor = Cursors.Hand, Margin = new Thickness(0, 1, 0, 1),
+                BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent,   // red when the remote is on it
             };
             item.MouseEnter += (_, _) => { item.Background = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)); if (!red) icon.Foreground = Text; };
             item.MouseLeave += (_, _) => { item.Background = Brushes.Transparent; icon.Foreground = idleIcon; };
@@ -509,7 +515,9 @@ public static class Ui
     {
         var menu = Menu();
         el.ContextMenu = menu;
-        el.ContextMenuOpening += (_, _) => FillMenu(menu, entries(), about?.DisplayTitle,
+        void Fill() => FillMenu(menu, entries(), about?.DisplayTitle,
             about == null ? null : about.Kind == Kind.Episode ? $"{about.Code} · {about.Title}" : about.SubLine);
+        el.ContextMenuOpening += (_, _) => Fill();
+        Remote.MenuFill.AddOrUpdate(el, Fill);
     }
 }

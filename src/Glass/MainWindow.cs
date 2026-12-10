@@ -52,6 +52,9 @@ public sealed class MainWindow : Window, IShell
     WindowStyle styleBeforeFs;
     bool fullscreen;
 
+    Remote remote = null!;
+    bool Theater => settings.Theater;
+
     public MainWindow()
     {
         Title = "Glass";
@@ -71,6 +74,8 @@ public sealed class MainWindow : Window, IShell
         root.Children.Add(BuildClock());
 
         playerLayer.Children.Add(T("Starting mpv…", 14, color: Ui.Muted).With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center; }));
+        remote = new Remote(root, pageHost, sidebar, root.Children.Count);
+        Remote.Moved += el => { if (Theater) SetNavOpen(remote.InSide); };
         root.Children.Add(playerLayer);
         // mpv's window follows the app window
         LocationChanged += (_, _) => SyncPlayer();
@@ -97,6 +102,9 @@ public sealed class MainWindow : Window, IShell
         };
         Loaded += async (_, _) => await Reload(goHome: true);
         PreviewKeyDown += OnKey;
+        PreviewMouseMove += OnMouseMoved;
+        cursorTimer.Tick += (_, _) => { cursorTimer.Stop(); if (Theater && playerLayer.Visibility != Visibility.Visible) Mouse.OverrideCursor = Cursors.None; };
+        if (settings.Theater) Loaded += (_, _) => ApplyTheater(true);
         MouseUp += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) GoBack(); };
         Closing += (_, _) => mpv?.Stop();
     }
@@ -122,17 +130,27 @@ public sealed class MainWindow : Window, IShell
 
     public void Navigate(FrameworkElement page, string key)
     {
-        if (current != null) back.Push((current, currentKey, (current as GlassPage)?.Scroller.VerticalOffset ?? 0));
+        if (current != null)
+        {
+            back.Push((current, currentKey, (current as GlassPage)?.Scroller.VerticalOffset ?? 0));
+            if (remote.Focused != null && !remote.InSide) ringOn[current] = remote.Focused;
+        }
         Show(page, key, animate: true);
     }
+
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, FrameworkElement> ringOn = new();
 
     void Show(FrameworkElement page, string key, bool animate, double scroll = 0)
     {
         pageHost.Children.Clear();
         pageHost.Children.Add(page);
+        var same = ReferenceEquals(current, page);
         current = page;
         currentKey = key;
         HighlightNav();
+        // theater mode: the ring starts on the new page (or goes back where it was on a page we return to)
+        if (Theater && !same)
+            Dispatcher.BeginInvoke(() => remote.Arrive(page, ringOn.TryGetValue(page, out var el) ? el : null), System.Windows.Threading.DispatcherPriority.Loaded);
         if (page is GlassPage p && scroll > 0) p.Loaded += (_, _) => p.Scroller.ScrollToVerticalOffset(scroll);
         if (animate)
         {
@@ -364,16 +382,17 @@ public sealed class MainWindow : Window, IShell
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
             var gear = RoundNav(IcoSettings, "Settings", ShowSettings);
+            gear.Tag = "nav:settings";
             DockPanel.SetDock(gear, Dock.Left);
             row.Children.Add(gear);
-            row.Children.Add(SearchPill());
+            row.Children.Add(SearchPill().With(p => p.Tag = "nav:search"));
             navHeader.Children.Add(row);
         }
         else
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Height = 40, Margin = new Thickness(0, 0, 0, 4) };
-            row.Children.Add(SmallNavIcon(IcoSettings, "Settings", ShowSettings));
-            row.Children.Add(SmallNavIcon(IcoSearch, "Search", () => GoTo("search", () => new SearchPage(this))));
+            row.Children.Add(SmallNavIcon(IcoSettings, "Settings", ShowSettings).With(b => b.Tag = "nav:settings"));
+            row.Children.Add(SmallNavIcon(IcoSearch, "Search", () => GoTo("search", () => new SearchPage(this))).With(b => b.Tag = "nav:search"));
             navHeader.Children.Add(row);
         }
         navHeader.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(12, 12, 12, 6) });
@@ -389,6 +408,7 @@ public sealed class MainWindow : Window, IShell
             nav.Children.Add(b);
         }
         navFooter.Children.Clear();
+        navFooter.Children.Add(NavButton("theater", Theater ? "\uE73F" : "\uE740", Theater ? "Desktop mode" : "Theater mode", () => ApplyTheater(!Theater)));
         navFooter.Children.Add(NavButton("libraries", "\uE70F", "Edit libraries", () => GoTo("libraries", () => new LibrariesPage(this, RebuildNav))));
         navFooter.Children.Add(NavButton("refresh", IcoRefresh, "Refresh", async () => await Reload(goHome: currentKey == "home")));
         if (open)
@@ -536,6 +556,7 @@ public sealed class MainWindow : Window, IShell
         sidebar.Visibility = Visibility.Collapsed;
         clock.Visibility = Visibility.Collapsed;
         playerLayer.Visibility = Visibility.Visible;
+        mpv.Theater = Theater;
         playerLayer.Opacity = 0;
         playerLayer.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(200)));
         Dispatcher.BeginInvoke(() => mpv.Play(new WindowInteropHelper(this).Handle, PlayerRect(), list.Select(i => i.File!).ToList(), start, fromStart),
@@ -563,7 +584,7 @@ public sealed class MainWindow : Window, IShell
         var p = new MpvPlayer(settings.MpvPath!) { PlexDb = settings.PlexDbPath };
         p.Exited += () => Dispatcher.BeginInvoke(async () =>
         {
-            SetFullscreen(false);
+            SetFullscreen(Theater);
             playerLayer.Visibility = Visibility.Collapsed;
             sidebar.Visibility = Visibility.Visible;
             clock.Visibility = Visibility.Visible;
@@ -669,9 +690,124 @@ public sealed class MainWindow : Window, IShell
     void OnKey(object sender, KeyEventArgs e)
     {
         if (playerLayer.Visibility == Visibility.Visible) return;   // mpv has its own keys
+        if (e.Key == Key.T && Keyboard.Modifiers == ModifierKeys.Control) { ApplyTheater(!Theater); e.Handled = true; return; }
+        if (Theater)
+        {
+            LogKey(e);
+            if (TheaterKey(e)) { e.Handled = true; return; }
+        }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { GoTo("search", () => new SearchPage(this)); e.Handled = true; }
         else if (e.Key == Key.Escape || e.Key == Key.Back && e.OriginalSource is not TextBox) { GoBack(); e.Handled = true; }
         else if (e.Key == Key.F5) { _ = Reload(goHome: currentKey == "home"); e.Handled = true; }
+    }
+
+    // ---------------------------------------------------------------- theater mode
+
+    const double TheaterScale = 1.25;   // type and cards sized for across the room
+    readonly System.Windows.Threading.DispatcherTimer cursorTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    Point lastMouse;
+
+    /// <summary>Theater mode: full screen, bigger, pointer hidden, and the remote moves a red ring.</summary>
+    void ApplyTheater(bool on)
+    {
+        if (settings.Theater != on) { settings.Theater = on; settings.Save(); }
+        var sc = on ? new ScaleTransform(TheaterScale, TheaterScale) : null;
+        sc?.Freeze();
+        pageHost.LayoutTransform = sc ?? Transform.Identity;
+        sidebar.LayoutTransform = sc ?? Transform.Identity;
+        clock.LayoutTransform = sc ?? Transform.Identity;
+        pageHost.Margin = new Thickness(NavCollapsed * (on ? TheaterScale : 1), 0, 0, 0);
+        SetFullscreen(on);
+        remote.SetOn(on);
+        SetNavOpen(false);
+        RebuildNav();
+        if (on)
+        {
+            HideCursorSoon();
+            Dispatcher.BeginInvoke(() => remote.StartPage(), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+        else
+        {
+            cursorTimer.Stop();
+            Mouse.OverrideCursor = null;
+        }
+    }
+
+    void HideCursorSoon()
+    {
+        cursorTimer.Stop();
+        cursorTimer.Start();
+    }
+
+    void OnMouseMoved(object sender, MouseEventArgs e)
+    {
+        if (!Theater) return;
+        var p = e.GetPosition(this);
+        if ((p - lastMouse).Length < 4) return;   // a nudge or a synthetic move isn't someone reaching for the mouse
+        lastMouse = p;
+        Mouse.OverrideCursor = null;
+        HideCursorSoon();
+    }
+
+    /// <summary>The side bar's row for the page that's showing (where Left from the page goes).</summary>
+    FrameworkElement? SideEntry() =>
+        nav.Children.OfType<Border>().FirstOrDefault(IsActive) ?? nav.Children.OfType<Border>().FirstOrDefault();
+
+    /// <summary>The remote in the library. Returns true when it used the key.</summary>
+    bool TheaterKey(KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (e.OriginalSource is TextBox)
+        {
+            // typing in Search: the box keeps its keys, except Down / OK, which go to the results
+            if (key is Key.Down or Key.Enter) { Keyboard.ClearFocus(); remote.Move(Remote.Dir.Down); return true; }
+            return key == Key.Up;
+        }
+        switch (key)
+        {
+            case Key.Left:
+                if (!remote.Move(Remote.Dir.Left) && !remote.InSide) remote.ToSide(SideEntry());
+                return true;
+            case Key.Right:
+                if (!remote.Move(Remote.Dir.Right) && remote.InSide) remote.ToPage();
+                return true;
+            case Key.Up: remote.Move(Remote.Dir.Up); return true;
+            case Key.Down: remote.Move(Remote.Dir.Down); return true;
+            case Key.Enter or Key.Space or Key.Select: remote.Click(); return true;
+            case Key.Apps: remote.OpenMenu(); return true;
+            case Key.F10 when Keyboard.Modifiers == ModifierKeys.Shift: remote.OpenMenu(); return true;
+            case Key.MediaPlayPause or Key.Play:
+                if (remote.Focused?.Tag is Item it)
+                {
+                    if (it.IsPlayable) Play(it);
+                    else if (it.Kind == Kind.Show && it.UpNext() is { } next) Play(next);
+                }
+                return true;
+            case Key.BrowserHome: GoTo("home", () => new HomePage(this)); return true;
+            case Key.Escape or Key.BrowserBack or Key.Back:
+                if (remote.InSide) remote.ToPage();
+                else if (back.Count > 0) GoBack();
+                else if (currentKey != "home") GoTo("home", () => new HomePage(this));
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Theater mode notes every key that reaches the library in cache\keys.log, to see what a remote's
+    /// buttons send. Kept small: it starts over past 64 KB.
+    /// </summary>
+    static void LogKey(KeyEventArgs e)
+    {
+        try
+        {
+            var dir = Glass.Data.Settings.CacheDir;
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "keys.log");
+            if (File.Exists(path) && new FileInfo(path).Length > 64 * 1024) File.Delete(path);
+            File.AppendAllText(path, $"{DateTime.Now:HH:mm:ss}  {e.Key}{(e.Key == Key.System ? " " + e.SystemKey : "")}  {Keyboard.Modifiers}{(e.IsRepeat ? "  repeat" : "")}\n");
+        }
+        catch { }
     }
 
     // ---------------------------------------------------------------- top edge when maximized

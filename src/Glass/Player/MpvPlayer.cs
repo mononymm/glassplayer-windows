@@ -33,6 +33,9 @@ public sealed class MpvPlayer
     /// subtitle choices work even when glass.conf has no plex_db line.</summary>
     public string? PlexDb { get; init; }
 
+    /// <summary>Theater mode: the Glass script takes the remote's keys and draws bigger controls.</summary>
+    public bool Theater { get; set; }
+
     /// <param name="ownerHwnd">The app window; mpv stays above it and minimizes with it.</param>
     /// <param name="rect">Player area in screen pixels.</param>
     public void Play(IntPtr ownerHwnd, (int x, int y, int w, int h) rect, IReadOnlyList<string> files, int start, bool fromStart = false)
@@ -67,6 +70,7 @@ public sealed class MpvPlayer
         psi.ArgumentList.Add($"--playlist-start={start}");
         if (fromStart) psi.ArgumentList.Add("--start=0");   // tells the Glass script not to resume
         psi.ArgumentList.Add($"--playlist={playlist}");
+        if (Theater) psi.ArgumentList.Add("--script-opts-append=glass-theater=yes");
         if (!string.IsNullOrEmpty(PlexDb) && File.Exists(PlexDb))
             psi.ArgumentList.Add("--script-opts-append=glass-plex_db=" + PlexDb);
 

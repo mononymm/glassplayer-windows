@@ -182,22 +182,47 @@ public sealed class HomePage : GlassPage
             e.Handled = true;
             SetTile(StepTile(tile, e.Delta > 0 ? 1 : -1));
         };
+        FrameworkElement? first = null;
+        FrameworkElement Mark(FrameworkElement card) { if (first == null) { first = card; Remote.SetStart(card, true); } return card; }
         if (cw.Count > 0)
-            rows.Children.Add(Row("Continue watching", cw.Select(i => StillCard(lib, i, tile * 1.93, () => shell.Play(i)))));
+            rows.Children.Add(Row("Continue watching", cw.Select(i => Mark(StillCard(lib, i, tile * 1.93, () => shell.Play(i)))).ToList()));
         foreach (var s in shell.Sections)
         {
             var recent = lib.RecentlyAdded(s, 24);
             if (recent.Count == 0) continue;
-            rows.Children.Add(Row(s.Name, recent.Select(i => PosterCard(lib, i, tile, () => shell.OpenItem(i))), () => shell.OpenSection(s)));
+            rows.Children.Add(Row(s.Name, recent.Select(i => Mark(PosterCard(lib, i, tile, () => shell.OpenItem(i)))).ToList(), () => shell.OpenSection(s)));
         }
         Body.Children.Add(rows);
+
+        // theater mode: the hero shows whatever card the remote is on (after it rests there a moment)
+        var follow = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+        Item? pending = null;
+        follow.Tick += (_, _) => { follow.Stop(); if (pending != null) RenderHero(pending, dots: false); };
+        void OnMoved(FrameworkElement el)
+        {
+            if (el.Tag is not Item it || !IsAncestorOf(el)) return;
+            rotate.Stop();
+            pending = it;
+            follow.Stop();
+            follow.Start();
+        }
+        Loaded += (_, _) => Remote.Moved += OnMoved;
+        Unloaded += (_, _) => { Remote.Moved -= OnMoved; follow.Stop(); };
     }
 
     void ShowHero(int i)
     {
         if (heroItems.Count == 0) return;
         heroIndex = (i % heroItems.Count + heroItems.Count) % heroItems.Count;
-        var it = heroItems[heroIndex];
+        RenderHero(heroItems[heroIndex], dots: true);
+    }
+
+    Item? heroShown;
+
+    void RenderHero(Item it, bool dots)
+    {
+        if (ReferenceEquals(it, heroShown)) return;
+        heroShown = it;
         var lib = shell.Library;
         backdrop.Show(it.Kind == Kind.Episode && lib.Backdrop(it) == null ? lib.Still(it) : lib.Backdrop(it));
 
@@ -225,7 +250,7 @@ public sealed class HomePage : GlassPage
         fresh.Children.Add(buttons);
 
         // dots
-        if (heroItems.Count > 1)
+        if (dots && heroItems.Count > 1)
         {
             var dots = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 26, 0, 0) };
             for (int d = 0; d < heroItems.Count; d++)
@@ -236,6 +261,7 @@ public sealed class HomePage : GlassPage
                     Width = d == heroIndex ? 22 : 7, Height = 7, CornerRadius = new CornerRadius(3.5), Margin = new Thickness(0, 0, 7, 0),
                     Background = d == heroIndex ? Ui.Accent : Ui.Faint, Cursor = Cursors.Hand,
                 };
+                Remote.SetSkip(dot, true);
                 dot.MouseLeftButtonUp += (_, _) => { rotate.Stop(); ShowHero(idx); rotate.Start(); };
                 dots.Children.Add(dot);
             }
@@ -294,6 +320,7 @@ public sealed class SectionPage : GlassPage
         BuildSortBar();
         Fill();
         Children.Add(azBar);
+        Remote.SetSkip(azBar, true);
         azBar.MouseLeftButtonDown += (_, e) => { azBar.CaptureMouse(); JumpAt(e.GetPosition(azBar).Y); e.Handled = true; };
         azBar.MouseMove += (_, e) => { if (azBar.IsMouseCaptured) JumpAt(e.GetPosition(azBar).Y); };
         azBar.MouseLeftButtonUp += (_, _) => { azBar.ReleaseMouseCapture(); azActive = null; DrawAz(); };
@@ -410,6 +437,7 @@ public sealed class SectionPage : GlassPage
         foreach (var it in Sort(section.Items, SortKey))
         {
             var card = PosterCard(lib, it, tile, () => shell.OpenItem(it)).With(c => c.Margin = new Thickness(6, 6, Math.Max(12, tile * 0.1), 22));
+            if (cards.Count == 0) Remote.SetStart(card, true);
             wrap.Children.Add(card);
             cards.Add((it, card));
         }
@@ -504,7 +532,7 @@ public sealed class DetailPage : GlassPage
         {
             var label = next.InProgress ? "Resume" : "Play";
             if (next.Kind == Kind.Episode) label += "  " + next.Code.Replace(" · ", " ");
-            buttons.Children.Add(Pill(label, IcoPlay, () => shell.Play(next), accent: true, height: 44));
+            buttons.Children.Add(Pill(label, IcoPlay, () => shell.Play(next), accent: true, height: 44).With(b => Remote.SetStart(b, true)));
             buttons.Children.Add(Pill("Play from start", "\uE72C", () => shell.Play(next, fromStart: true), height: 44)
                 .With(b => b.Margin = new Thickness(10, 0, 0, 0)));
         }
@@ -665,6 +693,7 @@ public sealed class DetailPage : GlassPage
         var dur = TimeSpan.FromMilliseconds(140);
         row.MouseEnter += (_, _) => { row.Background = Ui.GlassFill; play.BeginAnimation(OpacityProperty, new DoubleAnimation(1, dur)); };
         row.MouseLeave += (_, _) => { row.Background = Brushes.Transparent; play.BeginAnimation(OpacityProperty, new DoubleAnimation(0, dur)); };
+        row.Tag = ep;
         row.MouseLeftButtonUp += (_, _) => shell.Play(ep);
         if (Ui.MenuFor != null) RightClick(row, () => Ui.MenuFor(ep), ep);
         return row;
