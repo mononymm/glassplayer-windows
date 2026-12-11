@@ -2486,7 +2486,7 @@ mp.add_key_binding("TAB", "toggle-playlist", toggle_playlist)
 -- ---------------------------------------------------------------- theater mode: the remote
 -- Arrows move a red ring between the buttons, OK presses, Back hides the controls (then stops).
 -- With the controls hidden, left/right seek and OK brings them up. Holding Space plays at 2x.
-if opts.theater then
+if opts.theater then (function()
     local function shown() return want_visible(mp.get_time()) end
     local function poke()
         tv.until_t = mp.get_time() + opts.theater_hide
@@ -2591,7 +2591,7 @@ if opts.theater then
             end
         end
     end, { complex = true })
-end
+end)() end
 
 mp.observe_property("mouse-pos", "native", function(_, m)
     if not m then return end
